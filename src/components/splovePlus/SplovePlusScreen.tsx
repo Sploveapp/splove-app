@@ -892,22 +892,21 @@ export default function SplovePlusScreen() {
         </motion.button>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {secondaryFeatures.map((feature, index) => {
+          {secondaryFeatures.map((feature) => {
             const betaActive = feature.comingSoon ? Boolean(betaActiveMap[feature.key]) : false;
             const comingSoonLocked = feature.key === "common_places";
-            const cardRef =
-              feature.key === "undo_swipe_return"
-                ? undoReturnCardRef
-                : feature.key === "common_places"
-                  ? commonPlacesCardRef
-                  : feature.key === "smart_reminder"
-                    ? smartReminderCardRef
-                    : undefined;
             const CardTag = comingSoonLocked ? motion.div : motion.button;
             return (
             <CardTag
               key={feature.key}
-              ref={cardRef}
+              ref={(node: HTMLDivElement | HTMLButtonElement | null) => {
+                if (feature.key === "common_places") {
+                  commonPlacesCardRef.current = node instanceof HTMLDivElement ? node : null;
+                } else if (node === null || node instanceof HTMLButtonElement) {
+                  if (feature.key === "undo_swipe_return") undoReturnCardRef.current = node;
+                  if (feature.key === "smart_reminder") smartReminderCardRef.current = node;
+                }
+              }}
               {...(comingSoonLocked
                 ? {}
                 : {
