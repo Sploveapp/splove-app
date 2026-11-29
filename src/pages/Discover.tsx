@@ -24,7 +24,6 @@ import {
   IconBanSoft,
   IconHeartOutline,
   IconPass,
-  IconProfileAvatarPlaceholder,
 } from "../components/ui/Icon";
 import { BETA_MODE } from "../constants/beta";
 import {
@@ -80,7 +79,7 @@ import { EmptyDiscoverState } from "../components/discover/EmptyDiscoverState";
 import { SplovePinIcon } from "../components/splovePlus/SplovePlusIcons";
 import { ProfilePhotoViewerModal } from "../components/ProfilePhotoViewerModal";
 import { chainPhotoRenderHandlers, PhotoRenderLog } from "../lib/photoRenderLog";
-import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../lib/photoTraceLog";
+import { logPhotoComponent, logPhotoTrace } from "../lib/photoTraceLog";
 import { useDiscoverUndoNavRegistration } from "../contexts/DiscoverUndoNavContext";
 import { IS_BETA_UNDO_FREE } from "../constants/discoverUndo";
 import {
@@ -1059,46 +1058,7 @@ const DiscoverStackSilhouette = memo(function DiscoverStackSilhouette({
     >
       <div className="flex h-full flex-col overflow-hidden rounded-[26px] bg-zinc-950 shadow-[0_24px_55px_rgba(0,0,0,0.5)] ring-1 ring-white/[0.06]">
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          {photoUrl ? (
-            <img
-              src={photoUrl}
-              alt=""
-              className="h-full w-full object-cover"
-              onLoad={(e) => {
-                logPhotoTraceImgEvent(
-                  "onLoad",
-                  {
-                    screen: "Discover",
-                    component: "Discover.tsx/DiscoverStackSilhouette",
-                    userId: profile.id,
-                    slot: "silhouette",
-                    srcReceived: photoUrl,
-                  },
-                  e.currentTarget,
-                );
-              }}
-              onError={(e) => {
-                logPhotoTraceImgEvent(
-                  "onError",
-                  {
-                    screen: "Discover",
-                    component: "Discover.tsx/DiscoverStackSilhouette",
-                    userId: profile.id,
-                    slot: "silhouette",
-                    srcReceived: photoUrl,
-                  },
-                  e.currentTarget,
-                );
-                photoState.onImageError();
-              }}
-            />
-          ) : photoState.isPending ? (
-            <div className="h-full min-h-[240px] bg-zinc-900" aria-busy />
-          ) : (
-            <div className="flex h-full min-h-[240px] items-center justify-center bg-zinc-900">
-              <IconProfileAvatarPlaceholder className="text-app-muted/45" size={56} />
-            </div>
-          )}
+          <div className="h-full bg-zinc-900" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/35 to-black/45" />
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_20%,rgba(255,30,45,0.07),transparent_55%)]" />
         </div>
@@ -1451,10 +1411,9 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
   }
 
   const rot = Math.max(-4, Math.min(4, dx / 95));
-  const liftOpacity = 1 - Math.min(Math.abs(dx) / 320, 0.1);
 
   const articleShell = immersive
-    ? `splove-content-reveal splove-card-premium relative z-[24] flex w-full flex-1 flex-col overflow-hidden rounded-[28px] bg-app-card shadow-[0_28px_60px_rgba(0,0,0,0.5)] ring-1 ring-white/[0.09] ${
+    ? `splove-card-premium relative z-[24] flex w-full flex-1 flex-col overflow-hidden rounded-[28px] bg-app-card shadow-[0_28px_60px_rgba(0,0,0,0.5)] ring-1 ring-white/[0.09] ${
         strongAffinity ? "ring-2 ring-[#FF1E2D]/38" : ""
       } ${
         profile.is_boost_active
@@ -1484,8 +1443,7 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
         dx={dx}
         swipeZoneStyle={{
           transform: `translateX(${dx}px) rotate(${rot}deg)`,
-          transition: dragging ? "none" : "transform 0.2s ease-out, opacity 0.2s ease-out",
-          opacity: liftOpacity,
+          transition: dragging ? "none" : "transform 0.2s ease-out",
         }}
         onSwipeZonePointerDown={onSwipeZonePointerDown}
         onSwipeZonePointerMove={onSwipeZonePointerMove}
@@ -4594,12 +4552,12 @@ export default function Discover() {
 
       <style>{`
         @keyframes splove-rewind-in-left {
-          from { opacity: 0; transform: translateX(-22px); }
-          to { opacity: 1; transform: translateX(0); }
+          from { transform: translateX(-22px); }
+          to { transform: translateX(0); }
         }
         @keyframes splove-rewind-in-right {
-          from { opacity: 0; transform: translateX(22px); }
-          to { opacity: 1; transform: translateX(0); }
+          from { transform: translateX(22px); }
+          to { transform: translateX(0); }
         }
       `}</style>
     </div>
