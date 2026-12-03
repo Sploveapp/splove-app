@@ -37,6 +37,10 @@ import { ProposalComposerModal } from "../components/ProposalComposerModal";
 import { useAuth } from "../contexts/AuthContext";
 import { dispatchActivityProposalsRefresh } from "../constants";
 import { activityProposalNeedsUserAction } from "../lib/activityProposalPendingAction";
+import {
+  isActivityProposalResponseWindowOpen,
+  isPreciseActivitySlot,
+} from "../lib/activityProposalResponseWindow";
 import { toSupabaseScheduledAtIso } from "../lib/activitySchedule";
 import { computeProposalSchedule, type ActivityPayload } from "../lib/chatActivity";
 import { supabase } from "../lib/supabase";
@@ -117,21 +121,20 @@ function placeLabel(p: ProposalRow): string {
   return raw;
 }
 
-function needsMyResponse(uid: string, p: ProposalRow): boolean {
+function needsMyResponse(uid: string, p: ProposalRow, now: number): boolean {
   if (!uid || p.proposer_id === uid) return false;
+  if (!isPreciseActivitySlot(p)) return false;
+  if (!isActivityProposalResponseWindowOpen(p.created_at, now)) return false;
   const st = normalizeActivityProposalStatus(p.status);
   return st === "pending" || st === "countered";
 }
 
-function isExpiredSection(p: ProposalRow, now: number): boolean {
+function isResponseExpired(p: ProposalRow, now: number): boolean {
   const st = normalizeActivityProposalStatus(p.status);
   if (st === "expired") return true;
-  if (st !== "pending" && st !== "proposed" && st !== "countered") return false;
-  if (!p.created_at) return false;
-  const fallback = parseCreatedMs(p.created_at) + 48 * 60 * 60 * 1000;
-  const exp = p.expires_at ? new Date(p.expires_at).getTime() : fallback;
-  if (!Number.isFinite(exp)) return false;
-  return exp <= now;
+  if (st !== "pending" && st !== "proposed") return false;
+  if (!isPreciseActivitySlot(p)) return true;
+  return !isActivityProposalResponseWindowOpen(p.created_at, now);
 }
 
 function statusBadgeLabel(status: string | null | undefined): string {
@@ -366,7 +369,7 @@ export default function MesRencontres() {
     const cancelled: ProposalRow[] = [];
     for (const p of rows) {
       const st = normalizeActivityProposalStatus(p.status);
-      if (isExpiredSection(p, nowTick)) {
+      if (isResponseExpired(p, nowTick)) {
         expired.push(p);
       } else if (st === "cancelled" || st === "declined") {
         cancelled.push(p);
@@ -438,6 +441,10 @@ export default function MesRencontres() {
     });
   }
 
+  function explainProposalError(message: string): string {
+    return message.startsWith("proposal_") || message.startsWith("chat_") ? t(message) : message;
+  }
+
   async function handleConfirm(p: ProposalRow) {
     if (!uid) return;
     setPageError(null);
@@ -467,7 +474,7 @@ export default function MesRencontres() {
         isSubmitting: false,
         source: "MesRencontres.handleConfirm:error",
       });
-      setPageError(res.error.message);
+      setPageError(explainProposalError(res.error.message));
       return;
     }
     logActivityFlowState({
@@ -497,7 +504,7 @@ export default function MesRencontres() {
     });
     setActionBusyId(null);
     if ("error" in res) {
-      setPageError(res.error.message);
+      setPageError(explainProposalError(res.error.message));
       return;
     }
     await loadData();
@@ -509,7 +516,7 @@ export default function MesRencontres() {
     const res = await cancelActivityProposal(supabase, { proposalId: p.id });
     setActionBusyId(null);
     if ("error" in res) {
-      setPageError(res.error.message);
+      setPageError(explainProposalError(res.error.message));
       return;
     }
     await loadData();
@@ -722,12 +729,12 @@ export default function MesRencontres() {
                   whenLabel={whenLabel(p)}
                   partnerFirstName={partnerName(p)}
                   partnerPhotoUrl={partnerPhoto(p)}
-                  statusLabel={t(statusBadgeLabel(p.status))}
+                  statusLabel={t(isResponseExpired(p, nowTick) ? "chat_slot_status_expired" : statusBadgeLabel(p.status))}
                   badgeTone={statusBadgeTone(p.status)}
                   busy={actionBusyId === p.id}
-                  onConfirm={tab === "to_confirm" && needsMyResponse(uid, p) ? () => void handleConfirm(p) : undefined}
-                  onDecline={tab === "to_confirm" && needsMyResponse(uid, p) ? () => void handleDecline(p) : undefined}
-                  onCounter={tab === "to_confirm" && needsMyResponse(uid, p) ? () => openCounterModal(p) : undefined}
+                  onConfirm={tab === "to_confirm" && needsMyResponse(uid, p, nowTick) ? () => void handleConfirm(p) : undefined}
+                  onDecline={tab === "to_confirm" && needsMyResponse(uid, p, nowTick) ? () => void handleDecline(p) : undefined}
+                  onCounter={tab === "to_confirm" && needsMyResponse(uid, p, nowTick) ? () => openCounterModal(p) : undefined}
                   onOpenChat={
                     tab === "to_confirm" || tab === "confirmed" ? () => openChat(p) : undefined
                   }

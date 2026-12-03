@@ -1,4 +1,4 @@
-import { BETA_MODE } from "../constants/beta";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
 import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 
 type Props = {
@@ -7,7 +7,7 @@ type Props = {
 };
 
 export function SplovePlusPaywall({ onActivate, onContinueFree }: Props) {
-  if (BETA_MODE) return null;
+  if (isPublicBetaFreeMode()) return null;
 
   return (
     <section

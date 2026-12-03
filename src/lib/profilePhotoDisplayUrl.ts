@@ -28,6 +28,9 @@ export type ProfilePhotoUrlFields = {
   portrait_url?: string | null;
   avatar_url?: string | null;
   fullbody_url?: string | null;
+  photo_3_url?: string | null;
+  photo_4_url?: string | null;
+  photo_5_url?: string | null;
   face_photo_present?: boolean | null;
   activity_photo_present?: boolean | null;
   photo_status?: string | null;

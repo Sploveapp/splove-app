@@ -50,6 +50,7 @@ import { isPasswordRecoveryErrorUrl } from "./passwordRecoveryVerifyOtp";
 import { hideIosGoogleOAuthConnectingOverlay } from "./iosGoogleOAuthDisplay";
 import { markOAuthBrowserOpen, resetOAuthBrowserOpenStateForTests } from "./oauthBrowserOpenState";
 import {
+  hideSploveIosOAuthMask,
   isSploveIosGoogleOAuthAvailable,
   openSploveIosGoogleOAuthSession,
   signInWithAppleNative,
@@ -63,6 +64,7 @@ import {
   signInWithGoogleNativeAndroid,
 } from "./googleNativeSignIn";
 import { hasGoogleNativeAndroidEnv } from "./env";
+import { logOAuthRedirectRuntimeAudit, logOAuthTs } from "./oauthRuntimeDiagnostics";
 
 /** Empêche tout Browser.open OAuth Google / Supabase sur Android (Custom Tab). */
 function assertAndroidGoogleBrowserOpenAllowed(url: string, caller: string): void {
@@ -88,6 +90,8 @@ export const SPLOVE_OAUTH_BROWSER_CLOSED_EVENT = "splove-oauth-browser-closed";
 const OAUTH_CALLBACK_STORAGE_KEY = "splove_oauth_callback_url";
 /** Apple OAuth : évite « Connexion sécurisée » bloqué si le callback ne termine pas. */
 const APPLE_OAUTH_BROWSER_SAFETY_MS = 30_000;
+/** Google iOS : même garde-fou si splove:// ou appUrlOpen ne revient pas. */
+const GOOGLE_OAUTH_IOS_SAFETY_MS = 90_000;
 
 let oauthBrowserOpen = false;
 let oauthBrowserClosedOnCallback = false;
@@ -97,6 +101,7 @@ let iosNativeOAuthSessionActive = false;
 /** Provider OAuth natif en cours — logs Apple ciblés sur callback partagé. */
 let activeNativeOAuthProvider: "google" | "apple" | null = null;
 let appleOAuthSafetyTimer: number | null = null;
+let googleOAuthSafetyTimer: number | null = null;
 
 export function stashOAuthCallbackUrl(url: string): void {
   try {
@@ -143,8 +148,16 @@ export function resetOAuthBrowserWaitStateForTests(): void {
   iosNativeOAuthSessionActive = false;
   activeNativeOAuthProvider = null;
   clearAppleOAuthSafetyTimer();
+  clearGoogleOAuthSafetyTimer();
   clearOauthProcessingLock();
   resetOAuthBrowserOpenStateForTests();
+}
+
+/** Test helper — simule un flux Google/Apple OAuth en cours. */
+export function setActiveNativeOAuthProviderForTests(
+  provider: "google" | "apple" | null,
+): void {
+  activeNativeOAuthProvider = provider;
 }
 
 function clearAppleOAuthSafetyTimer(): void {
@@ -178,6 +191,38 @@ function scheduleAppleOAuthSafetyTimeout(): void {
   }, APPLE_OAUTH_BROWSER_SAFETY_MS);
 }
 
+function clearGoogleOAuthSafetyTimer(): void {
+  if (typeof window === "undefined") return;
+  if (googleOAuthSafetyTimer !== null) {
+    window.clearTimeout(googleOAuthSafetyTimer);
+    googleOAuthSafetyTimer = null;
+  }
+}
+
+function scheduleGoogleOAuthSafetyTimeout(): void {
+  if (typeof window === "undefined") return;
+  clearGoogleOAuthSafetyTimer();
+  googleOAuthSafetyTimer = window.setTimeout(() => {
+    if (activeNativeOAuthProvider !== "google") return;
+    if (
+      !oauthBrowserOpen &&
+      !iosNativeOAuthSessionActive &&
+      !isOauthProcessingLocked() &&
+      !isGoogleSignInOverlayMounted()
+    ) {
+      return;
+    }
+    console.log("GOOGLE_OAUTH_SAFETY_TIMEOUT", { reason: "callback_not_received" });
+    if (oauthBrowserOpen) {
+      void closeOAuthBrowser().finally(() => {
+        failOAuthCallback("google_safety_timeout");
+      });
+      return;
+    }
+    failOAuthCallback("google_safety_timeout");
+  }, GOOGLE_OAUTH_IOS_SAFETY_MS);
+}
+
 function forceDismissNativeOAuthConnectingUi(trigger: string): void {
   hideIosGoogleOAuthConnectingOverlay(trigger, { force: true });
   hideGoogleSignInOverlay(trigger, { force: true });
@@ -203,6 +248,18 @@ function logOAuthCallbackAppUrlOpen(url: string): void {
     }
   }
   const hasError = oauthCallbackErrorFromUrl(trimmed).hasError;
+  logOAuthTs("app_url_open_parsed", {
+    url: trimmed.slice(0, 512),
+    protocol,
+    host,
+    pathname,
+    activeProvider: activeNativeOAuthProvider,
+    hasCode: params.hasCode,
+    hasAccessToken: params.hasAccessToken,
+    hasError,
+    iosNativeSessionActive: iosNativeOAuthSessionActive,
+    oauthBrowserOpen,
+  });
   console.log("[OAuthCallback] app_url_open", {
     protocol,
     host,
@@ -289,6 +346,10 @@ function failOAuthCallback(reason: string): void {
     activeNativeOAuthProvider = null;
     clearAppleOAuthSafetyTimer();
   }
+  if (activeNativeOAuthProvider === "google") {
+    activeNativeOAuthProvider = null;
+    clearGoogleOAuthSafetyTimer();
+  }
   iosNativeOAuthSessionActive = false;
   // ASWebAuthenticationSession se ferme seule — ne pas Browser.close() sur flux Apple natif.
   if (oauthBrowserOpen && !wasAppleNative) {
@@ -299,6 +360,7 @@ function failOAuthCallback(reason: string): void {
   }
   stashAuthOAuthUserMessage(OAUTH_BROWSER_TIMEOUT_USER_MSG);
   forceDismissNativeOAuthConnectingUi(reason);
+  void hideSploveIosOAuthMask();
   forceReleaseOAuthUx(reason);
   window.location.hash = "#/auth";
 }
@@ -316,11 +378,13 @@ async function handleNativeOAuthCallback(
   const trimmed = deepLinkUrl.trim();
   const callbackParams = parseOAuthCallbackParams(trimmed);
   const isAppleFlow = activeNativeOAuthProvider === "apple";
+  const isGoogleFlow = activeNativeOAuthProvider === "google";
 
   if (
-    activeNativeOAuthProvider === null &&
+    !isAppleFlow &&
+    !isGoogleFlow &&
     (isPasswordRecoveryDeepLinkActionable(trimmed, {
-      nativeOAuthProviderActive: false,
+      nativeOAuthProviderActive: activeNativeOAuthProvider !== null,
     }) ||
       isPasswordRecoveryErrorUrl(trimmed))
   ) {
@@ -364,6 +428,15 @@ async function handleNativeOAuthCallback(
   }
 
   const fromNativePlugin = options.source === "native_plugin" || iosNativeOAuthSessionActive;
+  logOAuthTs("handle_native_callback_start", {
+    source: options.source ?? "unknown",
+    skipBrowserClose: options.skipBrowserClose ?? false,
+    fromNativePlugin,
+    activeProvider: activeNativeOAuthProvider,
+    hasCode: callbackParams.hasCode,
+    hasAccessToken: callbackParams.hasAccessToken,
+    urlLength: trimmed.length,
+  });
   if (fromNativePlugin) {
     console.log("IOS_NATIVE_OAUTH_CALLBACK_RECEIVED");
   } else {
@@ -415,9 +488,21 @@ async function handleNativeOAuthCallback(
       activeNativeOAuthProvider = null;
       clearAppleOAuthSafetyTimer();
     }
+    if (activeNativeOAuthProvider === "google") {
+      clearGoogleOAuthSafetyTimer();
+      activeNativeOAuthProvider = null;
+    }
     succeeded = true;
+    logOAuthTs("handle_native_callback_success", {
+      activeProvider: activeNativeOAuthProvider,
+      source: options.source ?? "unknown",
+    });
     return true;
   } catch (e) {
+    logOAuthTs("handle_native_callback_exception", {
+      message: e instanceof Error ? e.message : String(e),
+      activeProvider: activeNativeOAuthProvider,
+    });
     console.warn("OAUTH_CALLBACK_ERROR", e instanceof Error ? e.message : e);
     failOAuthCallback("callback_process_exception");
     return false;
@@ -429,6 +514,10 @@ async function handleNativeOAuthCallback(
       markOAuthBrowserOpen(false);
       forceDismissNativeOAuthConnectingUi(
         succeeded ? "apple_oauth_success" : "apple_oauth_settled",
+      );
+    } else if (isGoogleFlow) {
+      forceDismissNativeOAuthConnectingUi(
+        succeeded ? "google_oauth_success" : "google_oauth_settled",
       );
     }
   }
@@ -850,8 +939,12 @@ async function openIosNativeOAuthSession(
 ): Promise<{ error: Error | null }> {
   const trimmed = googleUrl.trim();
   console.log("IOS_NATIVE_OAUTH_START");
+  activeNativeOAuthProvider = "google";
+  scheduleGoogleOAuthSafetyTimeout();
 
   if (await routeOAuthDeepLink(trimmed)) {
+    clearGoogleOAuthSafetyTimer();
+    activeNativeOAuthProvider = null;
     return { error: null };
   }
 
@@ -866,10 +959,18 @@ async function openIosNativeOAuthSession(
     try {
       console.log("IOS_NATIVE_OAUTH_PLUGIN_OPEN");
       iosNativeOAuthSessionActive = true;
+      logOAuthTs("native_plugin_open_start", { googleUrl: trimmed.slice(0, 512) });
       const result = await openSploveIosGoogleOAuthSession(trimmed);
+      logOAuthTs("native_plugin_open_result", {
+        outcome: result.outcome,
+        hasCallbackUrl: Boolean(result.url?.trim()),
+        callbackUrl: result.url?.trim().slice(0, 512) ?? null,
+      });
 
       if (result.outcome === "canceled") {
         iosNativeOAuthSessionActive = false;
+        activeNativeOAuthProvider = null;
+        clearGoogleOAuthSafetyTimer();
         hideGoogleSignInOverlay("native_oauth_canceled");
         hideIosGoogleOAuthConnectingOverlay("native_oauth_canceled");
         return { error: new Error(GOOGLE_OAUTH_USER_ERROR_MSG) };
@@ -909,8 +1010,12 @@ async function openIosOAuthBrowser(
   strategy = "google_direct",
 ): Promise<{ error: Error | null }> {
   const trimmed = googleUrl.trim();
+  activeNativeOAuthProvider = "google";
+  scheduleGoogleOAuthSafetyTimeout();
 
   if (await routeOAuthDeepLink(trimmed)) {
+    clearGoogleOAuthSafetyTimer();
+    activeNativeOAuthProvider = null;
     return { error: null };
   }
 
@@ -982,6 +1087,11 @@ async function processAppUrlOpenCandidate(url: string): Promise<void> {
     return;
   }
 
+  logOAuthTs("app_url_open_received", {
+    url: trimmed.slice(0, 512),
+    activeProvider: activeNativeOAuthProvider,
+  });
+
   logOAuthCallbackAppUrlOpen(trimmed);
 
   const callbackError = oauthCallbackErrorFromUrl(trimmed);
@@ -997,10 +1107,12 @@ async function processAppUrlOpenCandidate(url: string): Promise<void> {
   }
 
   if (!isNativeOAuthCallbackActionable(trimmed)) {
+    logOAuthTs("app_url_open_skip", { reason: "not_actionable", url: trimmed.slice(0, 256) });
     console.log("OAUTH_APP_URL_OPEN_SKIP", { reason: "not_actionable" });
     return;
   }
 
+  logOAuthTs("app_url_open_actionable", { url: trimmed.slice(0, 512) });
   await handleNativeOAuthCallback(trimmed, { source: "app_url_open" });
 }
 
@@ -1008,6 +1120,7 @@ async function recoverOAuthCallbackFromLaunchUrl(trigger: string): Promise<void>
   try {
     const launch = await App.getLaunchUrl();
     const url = launch?.url?.trim() ?? "";
+    logOAuthTs("launch_url_recover", { trigger, hasUrl: Boolean(url), url: url ? url.slice(0, 512) : null });
     if (!url) return;
     console.log("OAUTH_LAUNCH_URL_RECOVER", { trigger });
     await processAppUrlOpenCandidate(url);
@@ -1021,21 +1134,33 @@ export function initCapacitorAuthBridge(): void {
   capacitorAuthBridgeReady = true;
   console.log("CAPACITOR_AUTH_BRIDGE_INIT", { platform: Capacitor.getPlatform() });
 
+  void recoverOAuthCallbackFromLaunchUrl("bridge_init");
+
   void App.addListener("appUrlOpen", (event) => {
-    void processAppUrlOpenCandidate(event.url?.trim() ?? "");
+    const url = event.url?.trim() ?? "";
+    logOAuthTs("app_url_open_listener", { url: url.slice(0, 512) });
+    void processAppUrlOpenCandidate(url);
   });
 
   void App.addListener("appStateChange", ({ isActive }) => {
-    if (!isActive || activeNativeOAuthProvider !== "apple") return;
-    void recoverOAuthCallbackFromLaunchUrl("app_state_active");
+    if (!isActive) return;
+
+    void (async () => {
+      if (
+        oauthBrowserOpen ||
+        iosNativeOAuthSessionActive ||
+        isOauthProcessingLocked() ||
+        activeNativeOAuthProvider !== null
+      ) {
+        void recoverOAuthCallbackFromLaunchUrl("app_state_active");
+      }
+    })();
   });
 
   void Browser.addListener("browserFinished", () => {
     oauthBrowserOpen = false;
     markOAuthBrowserOpen(false);
-    if (activeNativeOAuthProvider === "apple") {
-      void recoverOAuthCallbackFromLaunchUrl("browser_finished");
-    }
+    void recoverOAuthCallbackFromLaunchUrl("browser_finished");
   });
 }
 
@@ -1079,6 +1204,7 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
     console.log("GOOGLE_SIGNIN_START");
     oauthBrowserClosedOnCallback = false;
     lastProcessedOAuthCode = null;
+    activeNativeOAuthProvider = "google";
 
     const isIos = Capacitor.getPlatform() === "ios";
 
@@ -1096,6 +1222,10 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
     }
 
     console.log("SUPABASE_OAUTH_BROWSER_START", { platform: "ios", phase: "signInWithOAuth_url_only" });
+    logOAuthTs("sign_in_with_oauth_request", {
+      provider: "google",
+      redirectTo: NATIVE_OAUTH_CALLBACK,
+    });
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
@@ -1105,6 +1235,7 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
     });
 
     if (error) {
+      logOAuthTs("sign_in_with_oauth_error", { message: error.message });
       hideGoogleSignInOverlay("oauth_url_error");
       hideIosGoogleOAuthConnectingOverlay("oauth_url_error");
       return { error: new Error(GOOGLE_OAUTH_USER_ERROR_MSG) };
@@ -1123,12 +1254,25 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
       return { error: new Error(GOOGLE_OAUTH_USER_ERROR_MSG) };
     }
 
+    logOAuthRedirectRuntimeAudit({
+      phase: "ios_after_signInWithOAuth",
+      redirectToRequested: NATIVE_OAUTH_CALLBACK,
+      supabaseAuthorizeUrl: url,
+    });
+
     console.log("IOS_OAUTH_RESOLVE_START");
     const iosTarget = ensureIosBrowserNeverOpensSupabase(
       await resolveIosGoogleOAuthBrowserTarget(url),
       url,
     );
     logIosOAuthBrowserTarget(iosTarget, url);
+
+    logOAuthRedirectRuntimeAudit({
+      phase: "ios_after_resolve",
+      redirectToRequested: NATIVE_OAUTH_CALLBACK,
+      supabaseAuthorizeUrl: url,
+      googleBrowserUrl: iosTarget.url,
+    });
 
     if (iosTarget.strategy !== "google_direct" || !iosTarget.url) {
       return failIosGoogleOAuthResolve(iosTarget.reason ?? "google_url_unresolved");

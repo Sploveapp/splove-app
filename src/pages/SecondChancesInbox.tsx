@@ -9,11 +9,17 @@ import {
   fetchPendingSecondChancesForRecipient,
   type SecondChanceRequestRow,
 } from "../services/secondChance.service";
+import { CoupFrancBadge } from "../components/coupFranc/CoupFrancBadge";
 
 type RowUi = SecondChanceRequestRow & { senderName: string | null; senderPhoto: string | null };
 
-function InboxListRow(props: { row: RowUi; onOpen: (id: string) => void; openLabel: string }) {
-  const { row, onOpen, openLabel } = props;
+function InboxListRow(props: {
+  row: RowUi;
+  onOpen: (id: string) => void;
+  openLabel: string;
+  badgeLabel: string;
+}) {
+  const { row, onOpen, openLabel, badgeLabel } = props;
   const display = useProfilePhotoSignedUrl(row.senderPhoto);
   return (
     <li>
@@ -28,6 +34,9 @@ function InboxListRow(props: { row: RowUi; onOpen: (id: string) => void; openLab
           <div className="h-12 w-12 shrink-0 rounded-full bg-app-border ring-2 ring-app-border" />
         )}
         <div className="min-w-0 flex-1">
+          <div className="mb-1">
+            <CoupFrancBadge label={badgeLabel} />
+          </div>
           <p className="truncate font-semibold text-app-text">
             {row.senderName?.trim() || "…"}
           </p>
@@ -121,6 +130,7 @@ export default function SecondChancesInbox() {
                 key={r.id}
                 row={r}
                 openLabel={t("second_chance_inbox_open")}
+                badgeLabel={t("coup_franc.badge")}
                 onOpen={(id) => navigate(`/second-chance/${id}`)}
               />
             ))}

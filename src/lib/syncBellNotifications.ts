@@ -121,7 +121,7 @@ export async function syncBellNotificationsFromSocialEvents(): Promise<void> {
       await syncIncomingLikesAndPlay(me, existingKeys);
       await syncMatches(me, existingKeys);
       await syncActivityProposals(me, existingKeys);
-      await syncFirstMessages(me, existingKeys);
+      await syncUnreadMessageNotifications(me, existingKeys);
     } catch (e) {
       console.warn("[bellSync] failed", e instanceof Error ? e.message : e);
     } finally {
@@ -180,7 +180,7 @@ async function syncIncomingLikesAndPlay(me: string, existingKeys: Set<string>): 
         userId: me,
         kind: "play_sent",
         dedupeKey: `play_sent:${from}:${play}`,
-        payload: { ...base, play_type: play },
+        payload: base,
         eventAt,
         existingKeys,
       });
@@ -360,12 +360,12 @@ async function syncActivityProposals(me: string, existingKeys: Set<string>): Pro
   }
 }
 
-async function syncFirstMessages(me: string, existingKeys: Set<string>): Promise<void> {
+async function syncUnreadMessageNotifications(me: string, existingKeys: Set<string>): Promise<void> {
   const { data: matches } = await supabase
     .from("matches")
     .select("id")
     .or(`user_a.eq.${me},user_b.eq.${me}`)
-    .limit(50);
+    .limit(80);
   if (!matches?.length) return;
 
   const matchIds = matches.map((m) => m.id).filter(Boolean) as string[];
@@ -378,44 +378,45 @@ async function syncFirstMessages(me: string, existingKeys: Set<string>): Promise
 
   const { data: messages, error } = await supabase
     .from(CHAT_MESSAGES_TABLE)
-    .select("id, conversation_id, sender_id, message_type, created_at")
+    .select("id, conversation_id, sender_id, message_type, body, created_at")
     .in("conversation_id", convIds)
     .neq("sender_id", me)
-    .order("created_at", { ascending: true })
-    .limit(120);
+    .is("read_at", null)
+    .order("created_at", { ascending: false })
+    .limit(60);
 
   if (error || !messages?.length) {
-    if (error) console.warn("[bellSync] messages", error.message);
+    if (error) console.warn("[bellSync] unread messages", error.message);
     return;
   }
 
-  const firstByConv = new Map<string, (typeof messages)[number]>();
-  for (const msg of messages) {
-    const cid = typeof msg.conversation_id === "string" ? msg.conversation_id : "";
-    if (!cid || firstByConv.has(cid)) continue;
-    const mt = String(msg.message_type ?? "text").toLowerCase();
-    if (mt === "activity_proposal" || mt === "activity_proposal_response") continue;
-    firstByConv.set(cid, msg);
-  }
-
-  const senderIds = [...firstByConv.values()]
+  const senderIds = messages
     .map((m) => (typeof m.sender_id === "string" ? m.sender_id : ""))
     .filter(Boolean);
   const actors = await fetchActorMap(senderIds);
 
-  for (const [cid, msg] of firstByConv) {
+  for (const msg of messages) {
     const msgId = typeof msg.id === "string" ? msg.id : "";
+    const cid = typeof msg.conversation_id === "string" ? msg.conversation_id : "";
     const sender = typeof msg.sender_id === "string" ? msg.sender_id : "";
     const eventAt = typeof msg.created_at === "string" ? msg.created_at : null;
-    if (!msgId || !sender || sender === me) continue;
+    const mt = String(msg.message_type ?? "text").toLowerCase();
+    if (!msgId || !cid || !sender || sender === me) continue;
+    if (mt === "activity_proposal" || mt === "activity_proposal_response") continue;
+
+    const preview =
+      typeof msg.body === "string" && msg.body.trim() ? msg.body.trim().slice(0, 120) : "";
+
     await upsertBellNotification({
       userId: me,
       kind: "new_message",
-      dedupeKey: `new_message:first:${cid}`,
+      dedupeKey: `new_message:${msgId}`,
       payload: {
         ...actorPayload(sender, actors),
         conversation_id: cid,
+        message_id: msgId,
         route: `/chat/${cid}`,
+        message_preview: preview,
       },
       eventAt,
       existingKeys,

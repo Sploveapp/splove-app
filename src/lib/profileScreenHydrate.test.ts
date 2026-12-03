@@ -33,6 +33,41 @@ describe("mergeProfileScreenRowPreservingPhotos", () => {
     expect(merged.portrait_url).toBe(PORTRAIT_B);
     expect(merged.main_photo_url).toBe(PORTRAIT_B);
   });
+
+  it("conserve accepted_terms_version quand la row entrante omet le champ (resume / refetch partiel)", () => {
+    const merged = mergeProfileScreenRowPreservingPhotos(
+      {
+        id: USER_ID,
+        accepted_terms_version: "1.0",
+        accepted_privacy_version: "1.0",
+        accepted_terms_at: "2026-05-07T10:00:00.000Z",
+        accepted_privacy_at: "2026-05-07T10:00:00.000Z",
+      },
+      { id: USER_ID, city: "Paris", portrait_url: null },
+    );
+    expect(merged.accepted_terms_version).toBe("1.0");
+    expect(merged.accepted_privacy_version).toBe("1.0");
+    expect(merged.accepted_terms_at).toBe("2026-05-07T10:00:00.000Z");
+    expect(merged.city).toBe("Paris");
+  });
+
+  it("conserve accepted_* quand la row entrante a null ou chaîne vide", () => {
+    const merged = mergeProfileScreenRowPreservingPhotos(
+      {
+        id: USER_ID,
+        accepted_terms_version: "1.0",
+        accepted_privacy_version: "1.0",
+      },
+      {
+        id: USER_ID,
+        accepted_terms_version: null,
+        accepted_privacy_version: "  ",
+        accepted_terms_at: null,
+      },
+    );
+    expect(merged.accepted_terms_version).toBe("1.0");
+    expect(merged.accepted_privacy_version).toBe("1.0");
+  });
 });
 
 describe("mergeAuthProfileRow", () => {
@@ -88,5 +123,24 @@ describe("mergeAuthProfileRow", () => {
     expect(merged.portrait_url).toBe(PORTRAIT_A);
     expect(merged.sport_phrase).toBe("nouvelle bio");
     expect(merged.city).toBe("Paris");
+  });
+
+  it("refetch partiel sans colonnes juridiques → acceptations conservées (foreground resume)", () => {
+    const prev = {
+      id: USER_ID,
+      accepted_terms_version: "1.0",
+      accepted_privacy_version: "1.0",
+      portrait_url: PORTRAIT_A,
+    };
+    const merged = mergeAuthProfileRow(prev, {
+      id: USER_ID,
+      portrait_url: null,
+      city: "Lyon",
+      discovery_radius_km: 25,
+    });
+    expect(merged.accepted_terms_version).toBe("1.0");
+    expect(merged.accepted_privacy_version).toBe("1.0");
+    expect(merged.portrait_url).toBe(PORTRAIT_A);
+    expect(merged.city).toBe("Lyon");
   });
 });

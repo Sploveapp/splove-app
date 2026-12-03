@@ -6,27 +6,25 @@ export type ReceivedPlayIntentCardProps = {
   className?: string;
 };
 
-/** Affiche toujours emoji + nom + description — jamais un cœur seul. */
+/** Bulle système compacte — intention SPLove Play intégrée au fil (style Messenger). */
 export const ReceivedPlayIntentCard = memo(function ReceivedPlayIntentCard({
   presentation,
   className = "",
 }: ReceivedPlayIntentCardProps) {
   return (
     <div
-      className={`rounded-2xl border px-4 py-3 ${className}`}
+      className={`chat-message-bubble w-full rounded-2xl border px-3 py-2 shadow-sm ${className}`}
       style={{
-        borderColor: `rgba(${presentation.accentRgb}, 0.4)`,
-        background: `linear-gradient(135deg, rgba(${presentation.accentRgb}, 0.14) 0%, rgba(24,24,27,0.92) 70%)`,
+        borderColor: `rgba(${presentation.accentRgb}, 0.28)`,
+        background: `rgba(${presentation.accentRgb}, 0.1)`,
       }}
       role="status"
     >
-      <p className="text-[15px] font-bold leading-snug text-app-text">
+      <p className="text-[13px] font-semibold leading-snug text-app-text">
         <span aria-hidden>{presentation.emoji} </span>
         {presentation.title}
       </p>
-      <p className="mt-1 text-[13px] font-medium leading-snug text-app-muted">
-        {presentation.body}
-      </p>
+      <p className="mt-0.5 text-[12px] leading-snug text-app-muted">{presentation.body}</p>
     </div>
   );
 });

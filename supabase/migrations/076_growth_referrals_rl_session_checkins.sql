@@ -1,6 +1,8 @@
 -- Growth: referral codes + rewards, real-life session attendance / completion (trust layer).
 -- Complements existing activity_proposals (proposed= pending, accepted) without changing swipe/match.
 
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
 -- ---------------------------------------------------------------------------
 -- 1) Profile: referral + rewards (client cannot forge referred_by; claim via RPC)
 -- ---------------------------------------------------------------------------
@@ -26,7 +28,7 @@ CREATE OR REPLACE FUNCTION public.generate_referral_code_raw()
 RETURNS text
 LANGUAGE sql
 STABLE
-AS $$ SELECT upper(substr(encode(gen_random_bytes(5), 'hex'), 1, 8)) $$;
+AS $$ SELECT upper(substr(encode(extensions.gen_random_bytes(5), 'hex'), 1, 8)) $$;
 
 CREATE OR REPLACE FUNCTION public.ensure_profile_referral_code()
 RETURNS trigger

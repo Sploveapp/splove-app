@@ -1,3 +1,14 @@
+import {
+  activityProposalDbErrorCode,
+  ACTIVITY_PROPOSAL_RESPONSE_WINDOW_MS,
+  isOpenPreciseActivityProposal,
+  isUnanswerableActivityProposal,
+} from "../lib/activityProposalResponseWindow";
+import {
+  acceptActivityProposal,
+  cancelActivityProposal,
+  declineActivityProposal,
+} from "../lib/messages/activityProposalMutations";
 import { supabase } from "../lib/supabase";
 
 export type ProposalStatus =
@@ -16,6 +27,7 @@ export type ActivityProposal = {
   time_slot: string;
   location: string | null;
   note: string | null;
+  scheduled_at?: string | null;
   status: ProposalStatus;
   expires_at: string | null;
   responded_at: string | null;
@@ -28,10 +40,17 @@ export type ActivityProposal = {
 };
 
 const ACTIVITY_PROPOSAL_SELECT =
-  "id, conversation_id, proposer_id, match_id, sport, time_slot, location, note, status, expires_at, responded_at, reminder_6h_sent, reminder_18h_sent, expired_notified, created_at, updated_at, meetup_confirmation";
+  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, reminder_6h_sent, reminder_18h_sent, expired_notified, created_at, updated_at, meetup_confirmation";
 
 function defaultExpiryIso(): string {
-  return new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+  return new Date(Date.now() + ACTIVITY_PROPOSAL_RESPONSE_WINDOW_MS).toISOString();
+}
+
+function raiseActivityProposalError(error: { code?: string; message?: string } | null): never {
+  const mapped = activityProposalDbErrorCode(error?.message);
+  if (mapped) throw new Error(mapped);
+  if (isActivityProposalUniqueOrRowShapeError(error)) throw new Error("chat_double_slot_waiting");
+  throw new Error("chat_error_generic");
 }
 
 function isActivityProposalUniqueOrRowShapeError(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -61,164 +80,34 @@ function dedupeSingleActivePendingOrProposed(rows: ActivityProposal[]): Activity
   return out;
 }
 
-async function verifyCoreTablesReady(): Promise<boolean> {
-  const checks = await Promise.all([
-    supabase.from("profiles").select("id").limit(1),
-    supabase.from("sports").select("id").limit(1),
-    supabase.from("profile_sports").select("profile_id").limit(1),
-    supabase.from("matches").select("id").limit(1),
-    supabase.from("conversations").select("id").limit(1),
-    supabase.from("messages").select("id").limit(1),
-  ]);
-  return checks.every((r) => !r.error);
-}
-
-type SportCandidate = {
-  id: string;
-  label: string;
-  active?: boolean | null;
-  is_quick_date?: boolean | null;
-  is_date_friendly?: boolean | null;
-  is_featured?: boolean | null;
-};
-
-function asBool(v: unknown): boolean {
-  return v === true;
-}
-
-function scoreSportCandidate(s: SportCandidate): number {
-  let score = 0;
-  if (asBool(s.active)) score += 8;
-  if (asBool(s.is_quick_date)) score += 4;
-  if (asBool(s.is_date_friendly)) score += 2;
-  if (asBool(s.is_featured)) score += 1;
-  return score;
-}
-
-function pickBestCommonSport(candidates: SportCandidate[]): SportCandidate | null {
-  if (candidates.length === 0) return null;
-  return [...candidates].sort((a, b) => {
-    const sa = scoreSportCandidate(a);
-    const sb = scoreSportCandidate(b);
-    if (sb !== sa) return sb - sa;
-    return a.label.localeCompare(b.label, "fr");
-  })[0] ?? null;
-}
-
-async function loadSportsForProfiles(profileIds: string[]): Promise<Map<string, SportCandidate[]>> {
+/** Meilleur effort côté client. La RLS de production n'a pas de politique UPDATE : le trigger de la migration 153 expire réellement ces lignes à l'insertion. */
+async function expireUnanswerablePendingProposals(conversationId: string): Promise<void> {
   const { data, error } = await supabase
-    .from("profile_sports")
-    .select("profile_id, sports(id, label, active, is_quick_date, is_date_friendly, is_featured)")
-    .in("profile_id", profileIds);
-  if (error) {
-    const low = (error.message ?? "").toLowerCase();
-    const missingColumn =
-      error.code === "42703" || low.includes("column") || low.includes("does not exist");
-    if (!missingColumn) throw new Error(error.message || "Impossible de charger les sports.");
-    const fallback = await supabase
-      .from("profile_sports")
-      .select("profile_id, sports(id, label)")
-      .in("profile_id", profileIds);
-    if (fallback.error) throw new Error(fallback.error.message || "Impossible de charger les sports.");
-    const out = new Map<string, SportCandidate[]>();
-    for (const row of fallback.data ?? []) {
-      const r = row as { profile_id?: string; sports?: { id?: string; label?: string | null } | null };
-      if (!r.profile_id || !r.sports?.id) continue;
-      const current = out.get(r.profile_id) ?? [];
-      current.push({
-        id: r.sports.id,
-        label: (r.sports.label ?? "").trim() || "Sport",
-      });
-      out.set(r.profile_id, current);
-    }
-    return out;
-  }
-  const out = new Map<string, SportCandidate[]>();
-  for (const row of data ?? []) {
-    const r = row as {
-      profile_id?: string;
-      sports?: {
-        id?: string;
-        label?: string | null;
-        active?: boolean | null;
-        is_quick_date?: boolean | null;
-        is_date_friendly?: boolean | null;
-        is_featured?: boolean | null;
-      } | null;
-    };
-    if (!r.profile_id || !r.sports?.id) continue;
-    const current = out.get(r.profile_id) ?? [];
-    current.push({
-      id: r.sports.id,
-      label: (r.sports.label ?? "").trim() || "Sport",
-      active: r.sports.active ?? null,
-      is_quick_date: r.sports.is_quick_date ?? null,
-      is_date_friendly: r.sports.is_date_friendly ?? null,
-      is_featured: r.sports.is_featured ?? null,
-    });
-    out.set(r.profile_id, current);
-  }
-  return out;
-}
-
-export async function createAutoProposalForMatchIfEligible(input: {
-  conversationId: string;
-  currentUserId: string;
-}): Promise<ActivityProposal | null> {
-  const coreReady = await verifyCoreTablesReady();
-  if (!coreReady) return null;
-
-  const { data: existing } = await supabase
     .from("activity_proposals")
-    .select("id")
-    .eq("conversation_id", input.conversationId)
-    .in("status", ["pending", "proposed", "accepted"])
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if ((existing as { id?: string } | null)?.id) return null;
-
-  const { data: conv, error: convErr } = await supabase
-    .from("conversations")
-    .select("id, match_id")
-    .eq("id", input.conversationId)
-    .maybeSingle();
-  if (convErr || !conv?.match_id) return null;
-
-  const { data: match, error: matchErr } = await supabase
-    .from("matches")
-    .select("id, user_a, user_b")
-    .eq("id", conv.match_id)
-    .maybeSingle();
-  if (matchErr || !match?.user_a || !match?.user_b) return null;
-
-  const myId = input.currentUserId;
-  if (myId !== match.user_a && myId !== match.user_b) return null;
-  const otherId = myId === match.user_a ? match.user_b : match.user_a;
-
-  const sportsByProfile = await loadSportsForProfiles([myId, otherId]);
-  const mine = sportsByProfile.get(myId) ?? [];
-  const theirs = sportsByProfile.get(otherId) ?? [];
-  if (mine.length === 0 || theirs.length === 0) return null;
-
-  const theirById = new Map(theirs.map((s) => [s.id, s]));
-  const common: SportCandidate[] = [];
-  for (const s of mine) {
-    if (!theirById.has(s.id)) continue;
-    common.push(s);
+    .select("id, status, time_slot, created_at")
+    .eq("conversation_id", conversationId)
+    .in("status", ["pending", "proposed"]);
+  if (error || !data?.length) return;
+  const now = Date.now();
+  const ids = (
+    data as Array<{
+      id: string;
+      status?: string | null;
+      time_slot?: string | null;
+      created_at?: string | null;
+    }>
+  )
+    .filter((row) => isUnanswerableActivityProposal(row, now))
+    .map((row) => row.id);
+  if (ids.length === 0) return;
+  const { error: updateError } = await supabase
+    .from("activity_proposals")
+    .update({ status: "expired", responded_at: new Date().toISOString() })
+    .in("id", ids)
+    .in("status", ["pending", "proposed"]);
+  if (updateError) {
+    console.warn("[activityProposals] expire unanswerable pending", updateError);
   }
-  const best = pickBestCommonSport(common);
-  if (!best) return null;
-
-  return createConversationProposal({
-    conversationId: input.conversationId,
-    proposerId: myId,
-    matchId: match.id,
-    sport: best.label,
-    timeSlot: "À confirmer",
-    location: null,
-    note: null,
-  });
 }
 
 export async function listConversationProposals(conversationId: string): Promise<ActivityProposal[]> {
@@ -227,10 +116,7 @@ export async function listConversationProposals(conversationId: string): Promise
     .select(ACTIVITY_PROPOSAL_SELECT)
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false });
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
-  }
-  if (error) throw new Error("chat_error_generic");
+  if (error) raiseActivityProposalError(error);
   return dedupeSingleActivePendingOrProposed((data ?? []) as ActivityProposal[]);
 }
 
@@ -242,10 +128,7 @@ export async function getLatestProposalForConversation(conversationId: string): 
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
-  }
-  if (error) throw new Error("chat_error_generic");
+  if (error) raiseActivityProposalError(error);
   return (data as ActivityProposal | null) ?? null;
 }
 
@@ -257,21 +140,28 @@ export async function createConversationProposal(input: {
   timeSlot: string;
   location: string | null;
   note: string | null;
+  scheduledAt?: string | null;
   /** Contre-proposition : l’ancienne ligne est déjà passée en `countered` — ne pas bloquer sur le pending existant. */
   replacesProposalId?: string | null;
 }): Promise<ActivityProposal> {
   const isCounterInsert = Boolean(input.replacesProposalId?.trim());
 
   if (!isCounterInsert) {
+    await expireUnanswerablePendingProposals(input.conversationId);
     const { data: existingPending } = await supabase
       .from("activity_proposals")
-      .select("id")
+      .select("id, status, time_slot, created_at")
       .eq("conversation_id", input.conversationId)
-      .in("status", ["pending", "proposed"])
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if ((existingPending as { id?: string } | null)?.id) {
+      .in("status", ["pending", "proposed"]);
+    const blocking = (
+      (existingPending ?? []) as Array<{
+        id: string;
+        status?: string | null;
+        time_slot?: string | null;
+        created_at?: string | null;
+      }>
+    ).find((row) => isOpenPreciseActivityProposal(row));
+    if (blocking?.id) {
       throw new Error("chat_double_slot_waiting");
     }
   }
@@ -287,6 +177,9 @@ export async function createConversationProposal(input: {
     status: "pending",
     expires_at: defaultExpiryIso(),
   };
+  if (input.scheduledAt) {
+    insertRow.scheduled_at = input.scheduledAt;
+  }
   if (isCounterInsert) {
     insertRow.counter_of = input.replacesProposalId;
   }
@@ -296,10 +189,7 @@ export async function createConversationProposal(input: {
     .insert(insertRow)
     .select(ACTIVITY_PROPOSAL_SELECT)
     .maybeSingle();
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
-  }
-  if (error) throw new Error("chat_error_generic");
+  if (error) raiseActivityProposalError(error);
   if (!data) throw new Error("chat_double_slot_waiting");
   return data as ActivityProposal;
 }
@@ -314,67 +204,55 @@ async function fetchConversationProposalById(proposalId: string): Promise<Activi
   return data as ActivityProposal;
 }
 
+async function requireCurrentUserId(): Promise<string> {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user?.id) throw new Error("chat_error_generic");
+  return data.user.id;
+}
+
+/** Même fonction que Mes rencontres : RPC SECURITY DEFINER, sans UPDATE direct. */
 export async function acceptConversationProposal(proposalId: string): Promise<ActivityProposal> {
-  const respondedAt = new Date().toISOString();
-  const { data, error } = await supabase
-    .from("activity_proposals")
-    .update({ status: "accepted", responded_at: respondedAt })
-    .eq("id", proposalId)
-    .in("status", ["pending", "proposed"])
-    .select(ACTIVITY_PROPOSAL_SELECT)
-    .maybeSingle();
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
-  }
-  if (error) throw new Error("chat_error_generic");
-  if (data) return data as ActivityProposal;
   const existing = await fetchConversationProposalById(proposalId);
-  if (existing && String(existing.status ?? "").toLowerCase() === "accepted") {
-    return existing;
+  if (!existing?.conversation_id) throw new Error("chat_error_proposal_not_found");
+  const res = await acceptActivityProposal(supabase, {
+    proposalId,
+    conversationId: existing.conversation_id,
+    currentUserId: await requireCurrentUserId(),
+  });
+  if ("error" in res) throw new Error(res.error.message);
+  const fresh = await fetchConversationProposalById(proposalId);
+  if (!fresh || String(fresh.status ?? "").toLowerCase() !== "accepted") {
+    throw new Error("chat_error_proposal_not_found");
   }
-  throw new Error("chat_error_proposal_not_found");
+  return fresh;
 }
 
+/** Même fonction que Mes rencontres : RPC SECURITY DEFINER, sans UPDATE direct. */
 export async function declineConversationProposal(proposalId: string): Promise<ActivityProposal> {
-  const respondedAt = new Date().toISOString();
-  const { data, error } = await supabase
-    .from("activity_proposals")
-    .update({ status: "declined", responded_at: respondedAt })
-    .eq("id", proposalId)
-    .in("status", ["pending", "proposed"])
-    .select(ACTIVITY_PROPOSAL_SELECT)
-    .maybeSingle();
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
-  }
-  if (error) throw new Error("chat_error_generic");
-  if (data) return data as ActivityProposal;
   const existing = await fetchConversationProposalById(proposalId);
-  if (existing && String(existing.status ?? "").toLowerCase() === "declined") {
-    return existing;
+  if (!existing?.conversation_id) throw new Error("chat_error_proposal_not_found");
+  const res = await declineActivityProposal(supabase, {
+    proposalId,
+    conversationId: existing.conversation_id,
+    currentUserId: await requireCurrentUserId(),
+  });
+  if ("error" in res) throw new Error(res.error.message);
+  const fresh = await fetchConversationProposalById(proposalId);
+  if (!fresh || String(fresh.status ?? "").toLowerCase() !== "declined") {
+    throw new Error("chat_error_proposal_not_found");
   }
-  throw new Error("chat_error_proposal_not_found");
+  return fresh;
 }
 
+/** Même fonction que Mes rencontres : RPC SECURITY DEFINER, sans UPDATE direct. */
 export async function cancelConversationProposal(proposalId: string): Promise<ActivityProposal> {
-  const respondedAt = new Date().toISOString();
-  const { data, error } = await supabase
-    .from("activity_proposals")
-    .update({ status: "cancelled", responded_at: respondedAt })
-    .eq("id", proposalId)
-    .in("status", ["pending", "proposed"])
-    .select(ACTIVITY_PROPOSAL_SELECT)
-    .maybeSingle();
-  if (isActivityProposalUniqueOrRowShapeError(error)) {
-    throw new Error("chat_double_slot_waiting");
+  const res = await cancelActivityProposal(supabase, { proposalId });
+  if ("error" in res) throw new Error(res.error.message);
+  const fresh = await fetchConversationProposalById(proposalId);
+  if (!fresh || String(fresh.status ?? "").toLowerCase() !== "cancelled") {
+    throw new Error("chat_error_proposal_not_found");
   }
-  if (error) throw new Error("chat_error_generic");
-  if (data) return data as ActivityProposal;
-  const existing = await fetchConversationProposalById(proposalId);
-  if (existing && String(existing.status ?? "").toLowerCase() === "cancelled") {
-    return existing;
-  }
-  throw new Error("chat_error_proposal_not_found");
+  return fresh;
 }
 
 export async function requestConversationProposalReschedule(input: {

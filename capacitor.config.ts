@@ -13,6 +13,9 @@ const config: CapacitorConfig = {
     cleartext: false,
   },
   plugins: {
+    NativePurchases: {
+      autoFinishTransactions: process.env.VITE_APPLE_UNDO_SANDBOX !== "1",
+    },    
     /**
      * Passe fetch/XHR par le client HTTP natif (iOS/Android).
      * Sans cela, les requêtes vers Supabase depuis https://localhost échouent (CORS, status 0).
@@ -26,6 +29,10 @@ const config: CapacitorConfig = {
       launchShowDuration: 0,
       backgroundColor: '#0B0B0F',
       showSpinner: false,
+    },
+    /** iOS : pas de resize WebView — composer chat positionné via @capacitor/keyboard. */
+    Keyboard: {
+      resize: 'none',
     },
   },
 };

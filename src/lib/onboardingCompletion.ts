@@ -2,8 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { selectProfilesFirstMatch } from "./profileSelect";
 import { OnboardingFlowLog } from "./onboardingFlowLog";
 import { profileRowHasCanonicalPhotos } from "./onboardingProfilePhotos";
+import { buildLegalAcceptancePayload } from "./legalDocumentAcceptance";
+import { collectProfileCriticalDataGaps } from "./onboardingDiscoverReadiness";
 
 const ONBOARDING_COMPLETION_SELECT_TIERS = [
+  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url, onboarding_sports_count",
+  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url",
+  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name",
   "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url, onboarding_sports_count",
   "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url",
   "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name",
@@ -14,34 +19,59 @@ export type OnboardingCompletionWriteResult = {
   error: { message?: string } | null;
 };
 
+function photosApprovedForCompletion(row: Record<string, unknown>): boolean {
+  const slot1 = row.photo1_status;
+  const slot2 = row.photo2_status;
+  if (slot1 == null && slot2 == null) return true;
+  return (
+    String(slot1 ?? "").trim().toLowerCase() === "approved" &&
+    String(slot2 ?? "").trim().toLowerCase() === "approved"
+  );
+}
+
+/**
+ * Les trois indicateurs ne passent à true que si les champs obligatoires sont là
+ * et que les deux photos sont approuvées. N'écrit rien si ce n'est pas le cas.
+ */
+export function profileReadyForCompletionFlags(row: Record<string, unknown> | null): boolean {
+  if (!row) return false;
+  if (!profileRowHasCanonicalPhotos(row)) return false;
+  if (!photosApprovedForCompletion(row)) return false;
+  const sports = Number(row.onboarding_sports_count ?? 0);
+  const sportsCount = Number.isFinite(sports) ? sports : 0;
+  return collectProfileCriticalDataGaps(row, sportsCount).length === 0;
+}
+
 /** Écriture dédiée des drapeaux finaux — indépendante des retries upsert du gros payload. */
 export async function ensureOnboardingCompletionInProfile(
   client: SupabaseClient,
   userId: string,
   termsAcceptedAt: string,
   source: string,
+  options?: { writeLegalAcceptance?: boolean },
 ): Promise<OnboardingCompletionWriteResult> {
-  const { data: photoRow, error: photoReadErr } = await client
+  const { data: stored, error: readErr } = await client
     .from("profiles")
-    .select("portrait_url, fullbody_url, main_photo_url, avatar_url")
+    .select("*")
     .eq("id", userId)
     .maybeSingle();
 
-  if (photoReadErr) {
-    return { row: null, error: photoReadErr };
+  if (readErr) {
+    return { row: null, error: readErr };
   }
-  if (!profileRowHasCanonicalPhotos((photoRow ?? null) as Record<string, unknown> | null)) {
-    return { row: null, error: { message: "photos_missing_for_completion" } };
+  const storedRow = (stored ?? null) as Record<string, unknown> | null;
+  if (!profileReadyForCompletionFlags(storedRow)) {
+    return { row: null, error: { message: "profile_not_ready_for_completion" } };
   }
 
+  const writeLegalAcceptance = options?.writeLegalAcceptance !== false;
   const payload: Record<string, unknown> = {
     id: userId,
     updated_at: new Date().toISOString(),
     profile_completed: true,
     onboarding_completed: true,
     onboarding_done: true,
-    accepted_terms_at: termsAcceptedAt,
-    accepted_privacy_at: termsAcceptedAt,
+    ...(writeLegalAcceptance ? buildLegalAcceptancePayload(termsAcceptedAt) : {}),
   };
 
   OnboardingFlowLog.finalSubmitPayload({ id: userId, ...payload, onboarding_step: "completed" });
@@ -50,7 +80,7 @@ export async function ensureOnboardingCompletionInProfile(
     .from("profiles")
     .upsert(payload, { onConflict: "id" })
     .select(
-      "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at",
+      "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version",
     )
     .maybeSingle();
 
@@ -100,6 +130,8 @@ export function mergeProfileRowPreservingCompletion(
     "onboarding_done",
     "accepted_terms_at",
     "accepted_privacy_at",
+    "accepted_terms_version",
+    "accepted_privacy_version",
   ] as const) {
     const fromPatch = patch[key];
     const fromBase = base[key];

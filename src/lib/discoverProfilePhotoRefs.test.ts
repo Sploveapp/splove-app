@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildMoveGalleryPhotoRefs } from "./moveProfileGalleryRefs";
 import { buildMovePrimaryPhotoRefs } from "../hooks/useMoveProfilePhotosFromRefs";
 
 describe("buildMovePrimaryPhotoRefs", () => {
@@ -44,5 +45,50 @@ describe("buildMovePrimaryPhotoRefs", () => {
     expect(refs).toEqual([portrait, avatar]);
     expect(fieldByRef[portrait]).toBe("portrait_url");
     expect(fieldByRef[avatar]).toBe("avatar_url");
+  });
+});
+
+describe("buildMoveGalleryPhotoRefs", () => {
+  it("inclut fullbody_url après portrait et main", () => {
+    const portrait =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/portrait.jpg";
+    const fullbody =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/fullbody.jpg";
+    const { refs, fieldByRef } = buildMoveGalleryPhotoRefs({
+      portrait_url: portrait,
+      fullbody_url: fullbody,
+    });
+
+    expect(refs).toEqual([portrait, fullbody]);
+    expect(fieldByRef[portrait]).toBe("portrait_url");
+    expect(fieldByRef[fullbody]).toBe("fullbody_url");
+  });
+
+  it("ordonne portrait puis fullbody puis photos extra", () => {
+    const portrait =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/portrait.jpg";
+    const fullbody =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/fullbody.jpg";
+    const photo3 =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/p3.jpg";
+    const { refs } = buildMoveGalleryPhotoRefs({
+      portrait_url: portrait,
+      fullbody_url: fullbody,
+      photo_3_url: photo3,
+    });
+
+    expect(refs).toEqual([portrait, fullbody, photo3]);
+  });
+
+  it("n'inclut pas fullbody sur buildMovePrimaryPhotoRefs", () => {
+    const portrait =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/portrait.jpg";
+    const fullbody =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/fullbody.jpg";
+    const primary = buildMovePrimaryPhotoRefs({ portrait_url: portrait, fullbody_url: fullbody });
+    const gallery = buildMoveGalleryPhotoRefs({ portrait_url: portrait, fullbody_url: fullbody });
+
+    expect(primary.refs).toEqual([portrait]);
+    expect(gallery.refs).toEqual([portrait, fullbody]);
   });
 });

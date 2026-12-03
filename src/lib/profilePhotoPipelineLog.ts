@@ -3,7 +3,15 @@
  * Préfixe unique : [SPLovePhoto] — filtrable dans Xcode / Safari Web Inspector.
  */
 
-export type ProfilePhotoPipelineSlot = "portrait" | "activity" | "full" | "primary" | "secondary";
+export type ProfilePhotoPipelineSlot =
+  | "portrait"
+  | "activity"
+  | "photo_3"
+  | "photo_4"
+  | "photo_5"
+  | "full"
+  | "primary"
+  | "secondary";
 
 export type ProfilePhotoFieldsSnapshot = {
   portrait_url: string | null;

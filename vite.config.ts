@@ -1,8 +1,10 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  return {
   // Chemins absolus depuis la racine — évite /auth/assets/* sur Render (routes SPA directes).
   // Compatible Capacitor (origin https://localhost/assets/…).
   base: '/',
@@ -11,8 +13,8 @@ export default defineConfig({
     {
       name: 'splove-supabase-env-check',
       buildStart() {
-        const url = process.env.VITE_SUPABASE_URL?.trim()
-        const key = process.env.VITE_SUPABASE_ANON_KEY?.trim()
+        const url = env.VITE_SUPABASE_URL?.trim()
+        const key = env.VITE_SUPABASE_ANON_KEY?.trim()
         if (!url || !key) {
           this.warn(
             '[splove] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absents au build — ' +
@@ -32,4 +34,5 @@ export default defineConfig({
   server: {
     port: 5173,
   },
+  }
 })

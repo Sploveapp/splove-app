@@ -84,16 +84,21 @@ public class SploveIosGoogleOAuthPlugin: CAPPlugin, CAPBridgedPlugin,
     }
 
     @objc public func openGoogleOAuth(_ call: CAPPluginCall) {
+        let threadLabel = Thread.isMainThread ? "main" : "background"
+        NSLog("[GOOGLE_NATIVE_OAUTH] openGoogleOAuth entry thread=%@", threadLabel)
+
         guard let urlString = call.getString("url")?.trimmingCharacters(in: .whitespacesAndNewlines),
               !urlString.isEmpty,
               let url = URL(string: urlString),
               isGoogleOAuthURL(url)
         else {
+            NSLog("[GOOGLE_NATIVE_OAUTH] reject invalid_url raw=%@", call.getString("url") ?? "(nil)")
             call.reject("invalid_url")
             return
         }
 
         guard #available(iOS 12.0, *) else {
+            NSLog("[GOOGLE_NATIVE_OAUTH] reject ios_version_unsupported")
             call.reject("ios_version_unsupported")
             return
         }
@@ -101,31 +106,56 @@ public class SploveIosGoogleOAuthPlugin: CAPPlugin, CAPBridgedPlugin,
         authSession?.cancel()
         authSession = nil
 
-        NSLog("[OAUTH_IOS_NATIVE] using_as_web_auth_session host=%@", url.host ?? "(none)")
+        let callbackScheme = "splove"
+        NSLog("[GOOGLE_NATIVE_OAUTH] ASWebAuthenticationSession preparing oauth_url=%@", url.absoluteString)
+        NSLog("[GOOGLE_NATIVE_OAUTH] callback_scheme_expected=%@", callbackScheme)
+        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let redirectUri = components.queryItems?.first(where: { $0.name == "redirect_uri" })?.value {
+            NSLog("[GOOGLE_NATIVE_OAUTH] google_redirect_uri_param=%@", redirectUri)
+        }
 
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "splove") { [weak self] callbackURL, error in
+        // Masque natif hors key window avant la session — évite de bloquer le retour splove://
+        SploveOAuthMaskWindow.shared.hide()
+
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callbackURL, error in
+            let cbThread = Thread.isMainThread ? "main" : "background"
+            NSLog("[GOOGLE_NATIVE_OAUTH] ASWebAuthenticationSession completion thread=%@", cbThread)
+
             DispatchQueue.main.async {
                 self?.authSession = nil
 
                 if let authError = error as? ASWebAuthenticationSessionError, authError.code == .canceledLogin {
-                    NSLog("[OAUTH_IOS_NATIVE] auth_session_canceled")
+                    NSLog("[GOOGLE_NATIVE_OAUTH] result=canceled code=%ld", authError.code.rawValue)
                     call.resolve(["outcome": "canceled"])
                     return
                 }
 
                 if let error = error {
-                    NSLog("[OAUTH_IOS_NATIVE] auth_session_failed message=%@", error.localizedDescription)
+                    let nsError = error as NSError
+                    NSLog(
+                        "[GOOGLE_NATIVE_OAUTH] result=error message=%@ domain=%@ code=%ld userInfo=%@",
+                        error.localizedDescription,
+                        nsError.domain,
+                        nsError.code,
+                        String(describing: nsError.userInfo)
+                    )
                     call.reject("auth_session_failed", error.localizedDescription, error)
                     return
                 }
 
                 guard let callbackURL = callbackURL else {
+                    NSLog("[GOOGLE_NATIVE_OAUTH] result=no_callback_url")
                     call.reject("no_callback_url")
                     return
                 }
 
                 let absolute = callbackURL.absoluteString
-                NSLog("[OAUTH_IOS_NATIVE] callback_received url_length=%d", absolute.count)
+                let hasCode = absolute.contains("code=")
+                NSLog("[GOOGLE_NATIVE_OAUTH] result=callback url=%@", absolute)
+                NSLog("[GOOGLE_NATIVE_OAUTH] callback_has_code=%@", hasCode ? "YES" : "NO")
+                NSLog("[GOOGLE_NATIVE_OAUTH] callback_scheme=%@", callbackURL.scheme ?? "(none)")
+                NSLog("[GOOGLE_NATIVE_OAUTH] callback_host=%@", callbackURL.host ?? "(none)")
+                NSLog("[GOOGLE_NATIVE_OAUTH] callback_path=%@", callbackURL.path)
 
                 SploveOAuthMaskWindow.shared.showFinalizing()
 
@@ -140,9 +170,11 @@ public class SploveIosGoogleOAuthPlugin: CAPPlugin, CAPBridgedPlugin,
         session.prefersEphemeralWebBrowserSession = false
         authSession = session
 
-        if !session.start() {
+        let started = session.start()
+        NSLog("[GOOGLE_NATIVE_OAUTH] ASWebAuthenticationSession start=%@ thread=%@", started ? "YES" : "NO", threadLabel)
+        if !started {
             authSession = nil
-            NSLog("[OAUTH_IOS_NATIVE] auth_session_start_failed")
+            NSLog("[GOOGLE_NATIVE_OAUTH] result=start_failed")
             call.reject("auth_session_start_failed")
         }
     }

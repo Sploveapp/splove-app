@@ -4,21 +4,47 @@ import { resolveAppShellState } from "./appShellState";
 import { areProfileCompletionFlagsUnsettled } from "./profileBootCompletion";
 import { collectProfileCriticalDataGaps } from "./onboardingDiscoverReadiness";
 
-export type BootRoute = "/auth" | "/onboarding" | "/move";
+export type BootRoute = "/auth" | "/onboarding" | "/move" | "/account-settings";
 
 export type BootDecision =
   | { status: "loading"; reason: string }
+  | { status: "retry"; reason: "profile_read_failed" }
   | { status: "ready"; route: BootRoute; reason: string };
+
+export type ProfileReadAvailability = "loaded" | "confirmed_missing" | "read_failed";
+
+/** Une lecture en erreur ou interrompue n’est pas une absence de profil. */
+export function resolveProfileReadAvailability(input: {
+  hasRow: boolean;
+  readError: boolean;
+  timedOut: boolean;
+}): ProfileReadAvailability {
+  if (input.timedOut || input.readError) return "read_failed";
+  if (input.hasRow) return "loaded";
+  return "confirmed_missing";
+}
+
+/** Créer une ligne vide seulement après une lecture réussie qui ne trouve aucune ligne. */
+export function shouldCreateEmptyProfile(availability: ProfileReadAvailability): boolean {
+  return availability === "confirmed_missing";
+}
 
 export type BootDecisionInput = {
   isAuthInitialized: boolean;
   isLoading: boolean;
   isProfileLoading: boolean;
-  /** True après le premier fetch profil terminé (succès ou absence confirmée). */
+  /** True après le premier fetch profil terminé (succès, absence confirmée ou lecture en échec). */
   profileBootstrapSettled?: boolean;
+  /** Lecture profil échouée : ne pas ouvrir l’onboarding. */
+  profileReadFailed?: boolean;
   session: Session | null;
   profile: Profile | null;
   isProfileComplete: boolean;
+  /**
+   * Suppression demandée mais compte Auth encore présent, profil absent.
+   * Ne pas ouvrir l’onboarding ni recréer le profil.
+   */
+  accountDeletionHold?: boolean;
 };
 
 /**
@@ -42,6 +68,19 @@ export function resolveBootRoute(input: BootDecisionInput): BootDecision {
     return { status: "ready", route: "/move", reason: "profile_complete" };
   }
 
+  if (
+    input.accountDeletionHold &&
+    profile?.id !== userId &&
+    !isProfileLoading &&
+    input.profileBootstrapSettled === true
+  ) {
+    return {
+      status: "ready",
+      route: "/account-settings",
+      reason: "account_deletion_incomplete",
+    };
+  }
+
   if (isProfileLoading) {
     return { status: "loading", reason: "profile_pending" };
   }
@@ -56,6 +95,9 @@ export function resolveBootRoute(input: BootDecisionInput): BootDecision {
   if (!shell.profileResolved) {
     if (isProfileLoading || input.profileBootstrapSettled !== true) {
       return { status: "loading", reason: "profile_pending" };
+    }
+    if (input.profileReadFailed) {
+      return { status: "retry", reason: "profile_read_failed" };
     }
     return { status: "ready", route: "/onboarding", reason: "profile_missing" };
   }
@@ -75,7 +117,10 @@ export function resolveBootRoute(input: BootDecisionInput): BootDecision {
       Number.isFinite(sportsCount) ? sportsCount : 0,
     );
     if (gaps.length === 0) {
-      return { status: "loading", reason: "profile_flags_ambiguous" };
+      console.warn("[BOOT] profile_flags_ambiguous — fallback onboarding", {
+        userId: profile?.id ?? null,
+      });
+      return { status: "ready", route: "/onboarding", reason: "profile_flags_ambiguous" };
     }
   }
 
@@ -100,6 +145,11 @@ export function logBootDecision(decision: BootDecision, context?: string): void 
   });
 
   if (decision.status === "ready") {
+    console.log("BOOT_ROUTE_DECIDED", {
+      route: decision.route,
+      reason: decision.reason,
+      context: context ?? null,
+    });
     console.log("[BOOT] redirect to", decision.route);
   }
 }

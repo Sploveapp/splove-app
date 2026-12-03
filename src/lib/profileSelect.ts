@@ -12,7 +12,7 @@ export { areProfileCompletionFlagsUnsettled, isProfileCompleteForMove } from "./
 
 /** Noyau auth / routing : sans colonnes optionnelles parfois absentes (accessibilité, créneau). */
 const PROFILE_COLUMNS_CORE =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed, onboarding_done, is_photo_verified, photo_status, onboarding_sports_count, onboarding_sports_with_level_count, city, latitude, longitude, discovery_radius_km, location_updated_at, sport_intensity, meet_vibe, sport_motivation, sport_phrase, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed, onboarding_done, is_photo_verified, photo_status, onboarding_sports_count, onboarding_sports_with_level_count, city, latitude, longitude, discovery_radius_km, location_updated_at, sport_intensity, meet_vibe, sport_motivation, sport_phrase, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count";
 
 export const PROFILE_SELECT_CORE = PROFILE_COLUMNS_CORE;
 
@@ -34,26 +34,26 @@ const PROFILE_SELECT_CORE_IDENTITY_GEO =
  * Noyau stable typique pour la décision auth / routing.
  */
 export const PROFILE_SELECT_GATE =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
 
 const PROFILE_SELECT_GATE_FLAGS_NAMES =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
 
 export const PROFILE_SELECT_MINIMAL =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
 
 /** Post-OAuth : routing + geo Discover + photos (évite profil sans URLs sur iOS). */
 export const PROFILE_SELECT_OAUTH_DISCOVER_GATE =
-  "id, first_name, birth_date, gender, looking_for, profile_completed, onboarding_completed, onboarding_done, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, sport_match_preference";
+  "id, first_name, birth_date, gender, looking_for, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, sport_match_preference";
 
 const PROFILE_SELECT_MINIMAL_NO_ONBOARDING =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed";
 
 const PROFILE_SELECT_ULTRA =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed, onboarding_completed";
 
 const PROFILE_SELECT_ULTRA_FLAGS =
-  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, portrait_url, fullbody_url, main_photo_url, profile_completed";
+  "id, first_name, birth_date, gender, looking_for, intent, meet_pref, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, portrait_url, fullbody_url, main_photo_url, profile_completed";
 
 /**
  * Ordre : large → strict. Le premier `select` qui réussit sert d’autoroute ; les échecs
@@ -221,33 +221,36 @@ export function shouldSkipAllOptionalProfileFields(): boolean {
   return OPTIONAL_PROFILE_FIELDS.every((c) => skipped.has(c));
 }
 
+const ONBOARDING_GALLERY_HYDRATE_COLS =
+  "photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step";
+
 const ONBOARDING_HYDRATE_FULL =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, onboarding_variant, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, onboarding_variant, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 /** Même jeu de colonnes qu’avant `094_profiles_open_to_adapted_activities` (colonnes absentes en prod). */
 const ONBOARDING_HYDRATE_PRE_ADAPTED_OPENNESS =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, onboarding_variant, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, onboarding_variant, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_NO_PRACTICE_PREFS =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, sport_motivation, sport_phrase, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, location_source, sport_intensity, meet_vibe, sport_motivation, sport_phrase, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_NO_LOC_SOURCE =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, meet_vibe, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, meet_vibe, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_NO_MEET_VIBE =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, sport_motivation, sport_phrase, practice_preferences, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_COMPACT =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, sport_phrase, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, sport_phrase, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_BASE =
-  "id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, latitude, longitude, discovery_radius_km, sport_intensity, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_MIN =
-  "id, first_name, birth_date, gender, looking_for, intent, city, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, city, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 const ONBOARDING_HYDRATE_TINY =
-  "id, first_name, birth_date, gender, looking_for, intent, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path";
+  `id, first_name, birth_date, gender, looking_for, intent, portrait_url, fullbody_url, main_photo_url, avatar_url, photo2_path, portrait_path, fullbody_path, activity_photo_path, ${ONBOARDING_GALLERY_HYDRATE_COLS}`;
 
 /**
  * Reprise draft onboarding : requêtes successives en cas de colonne absente.
@@ -338,6 +341,11 @@ export const OPTIONAL_PROFILE_FIELDS = [
   "veriff_status",
   /** Préférence de langue d’interface (sync onboarding / localStorage `splove_language`). */
   "language",
+  "photo_3_url",
+  "photo_4_url",
+  "photo_5_url",
+  "onboarding_last_completed_step",
+  "onboarding_step1_sub_step",
 ] as const;
 
 /**
@@ -492,11 +500,32 @@ export async function selectProfilesFirstMatch(
       return { data: null, usedSelect: null, lastError: error };
     }
     if (data) {
+      const row = data as unknown as Record<string, unknown>;
+      const includesLegal =
+        select.includes("accepted_terms_version") &&
+        select.includes("accepted_privacy_version");
+      const isAuthProfileFetch =
+        logContext.includes("AuthContext") ||
+        logContext.includes("[AuthContext]") ||
+        logContext.includes("fetchProfile");
+      if (typeof console !== "undefined") {
+        console.error("[LEGAL_RESUME_DEBUG]", "profiles_select", {
+          logContext,
+          userId: userId.slice(0, 8),
+          profileSource: "supabase",
+          updatesAuthProfile: isAuthProfileFetch,
+          selectIncludesLegalVersions: includesLegal,
+          usedSelectSample: select.slice(0, 160),
+          accepted_terms_version: row.accepted_terms_version ?? null,
+          accepted_privacy_version: row.accepted_privacy_version ?? null,
+        });
+      }
       console.debug(`[${logContext}] select OK`, {
         usedSelectSample: select.slice(0, 120) + (select.length > 120 ? "…" : ""),
         keys: Object.keys(data as object).length,
+        selectIncludesLegalVersions: includesLegal,
       });
-      return { data: data as unknown as Record<string, unknown>, usedSelect: select, lastError: null };
+      return { data: row, usedSelect: select, lastError: null };
     }
   }
   return { data: null, usedSelect: null, lastError: null };

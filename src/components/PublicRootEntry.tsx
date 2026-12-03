@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { logBootDecision, resolveBootRoute } from "../lib/bootRouteDecision";
+import { ProfileReadRetry } from "./AuthBootstrapError";
 import { RouteBootLoader } from "./RouteBootLoader";
 import { isPasswordRecoveryFlowActive } from "../lib/passwordRecoveryDeepLink";
 
@@ -18,6 +19,10 @@ export function PublicRootEntry() {
     return <Navigate to="/reset-password" replace />;
   }
 
+  if (decision.status === "retry") {
+    return <ProfileReadRetry />;
+  }
+
   if (decision.status === "loading") {
     return <RouteBootLoader />;
   }
@@ -25,6 +30,10 @@ export function PublicRootEntry() {
   if (decision.route === "/auth") {
     console.log("AUTH_NO_SESSION");
     return <Navigate to="/auth" replace />;
+  }
+
+  if (decision.route === "/account-settings") {
+    return <Navigate to="/account-settings" replace />;
   }
 
   if (decision.route === "/onboarding") {

@@ -52,7 +52,9 @@ function MessageThreadRowItem(props: {
     <li>
       <button
         type="button"
-        onClick={() => navigate(`/chat/${row.conversationId}`)}
+        onClick={() =>
+          navigate(`/chat/${row.conversationId}`, { state: { fromMessagesList: true } })
+        }
         aria-label={
           hasUnread
             ? `${row.otherName || t("unnamed_profile")}, ${row.unreadCount} ${t("messages_unread_label")}`
@@ -345,8 +347,8 @@ export default function Messages() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
-      <main className="mx-auto w-full max-w-md flex-1 px-4 pb-6 pt-2">
+    <div className="flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden bg-app-bg font-sans">
+      <main className="mx-auto w-full min-w-0 max-w-md flex-1 overflow-x-hidden px-4 pb-6 pt-2">
         <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-app-muted">{t("messages_title")}</p>
         <h1 className="mt-1 text-xl font-bold text-app-text">{t("messages_conversations")}</h1>
         <p className="mt-1 text-sm text-app-muted">{t("messages_subtitle")}</p>

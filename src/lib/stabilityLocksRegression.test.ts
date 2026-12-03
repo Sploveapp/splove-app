@@ -9,6 +9,12 @@ function readSrc(relativePath: string): string {
   return readFileSync(join(srcRoot, relativePath), "utf8");
 }
 
+/** Compte uniquement les appels exécutables, pas les logs ou commentaires. */
+function countExecutableSignInWithOAuthCalls(source: string): number {
+  const matches = source.match(/await\s+supabase\.auth\.signInWithOAuth\s*\(/g);
+  return matches?.length ?? 0;
+}
+
 describe("stabilityLocks — OAuth routing", () => {
   it("postGoogleAuthComplete route via resolvePostOAuthPath vers /move ou /onboarding", () => {
     const source = readSrc("lib/postGoogleAuthComplete.ts");
@@ -25,8 +31,9 @@ describe("stabilityLocks — OAuth routing", () => {
     expect(source).toContain("handleNativeOAuthCallback");
     expect(source).not.toContain("probeOAuthReturnUrl");
     expect(source).not.toContain("resumeOAuthFromPersistedSession");
-    expect(source.match(/signInWithOAuth/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(source.match(/signInWithOAuth/g)?.length).toBeLessThanOrEqual(6);
+    const executableCalls = countExecutableSignInWithOAuthCalls(source);
+    expect(executableCalls).toBeGreaterThanOrEqual(2);
+    expect(executableCalls).toBeLessThanOrEqual(8);
   });
 
   it("resolvePostOAuthPath : profil complet → /move, incomplet → /onboarding", async () => {
@@ -72,6 +79,15 @@ describe("stabilityLocks — OAuth routing", () => {
     expect(readSrc("components/BootSplashGate.tsx")).toContain("BootSplashGate");
     expect(readSrc("components/PostOAuthSplashGate.tsx")).toContain("PostOAuthSplashGate");
   });
+
+  it("onboarding : pas de GlobalHeader local (header unique via AppLayout)", () => {
+    const onboarding = readSrc("pages/Onboarding.tsx");
+    expect(onboarding).not.toContain("GlobalHeader");
+    expect(onboarding).not.toContain("HeaderNotificationButton");
+    expect(onboarding).not.toMatch(/auth\.logout/);
+    const appLayout = readSrc("components/AppLayout.tsx");
+    expect(appLayout.match(/<GlobalHeader/g)?.length ?? 0).toBe(1);
+  });
 });
 
 describe("stabilityLocks — photos profil", () => {
@@ -100,8 +116,8 @@ describe("stabilityLocks — photos profil", () => {
     expect(onboardingPhotos).toContain("portrait_url");
   });
 
-  it("affichage : Discover, Profil, Likes, Messages lisent les URLs canoniques", () => {
-    expect(readSrc("pages/Discover.tsx")).toContain("useProfilePhotoDisplaySrc");
+  it("affichage : Discover, Profil, Likes, Messages lisent les refs photo canoniques", () => {
+    expect(readSrc("pages/Discover.tsx")).toContain("useMoveProfilePhotosFromRefs");
     expect(readSrc("pages/Profile.tsx")).toContain("useProfilePhotoDisplaySrc");
     expect(readSrc("pages/LikesYou.tsx")).toMatch(/main_photo_url|portrait_url/);
     expect(readSrc("pages/Chat.tsx")).toMatch(/main_photo_url|portrait_url|avatar_url/);

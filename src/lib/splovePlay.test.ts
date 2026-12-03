@@ -80,9 +80,9 @@ describe("splovePlay", () => {
     expect(SPLOVE_PLAY_PREMIUM_TYPES).toEqual(["warmup", "training", "match", "victory"]);
   });
 
-  it("formatPlaySentNotificationLine includes intention", () => {
-    expect(formatPlaySentNotificationLine(t, "victory", "Linda")).toBe(
-      "Linda vous a envoyé un 💜 Victoire.",
+  it("formatPlaySentNotificationLine never exposes the intention type", () => {
+    expect(formatPlaySentNotificationLine(t, "Linda")).toBe(
+      "Linda vous a envoyé une intention 👀",
     );
   });
 });

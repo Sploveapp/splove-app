@@ -7,10 +7,12 @@ type PushKind =
   | "message"
   | "match"
   | "play_sent"
+  | "coup_franc"
   | "activity_proposed"
   | "activity_counter"
   | "activity_accepted"
-  | "meetup_confirmed";
+  | "meetup_confirmed"
+  | "ghost_ending";
 
 type PushEnvironment = "development" | "staging" | "production";
 
@@ -23,6 +25,7 @@ type RequestBody = {
   profileId?: string | null;
   playType?: string | null;
   proposalId?: string | null;
+  messagePreview?: string | null;
   pushEnvironment?: string;
   triggerSource?: string;
   broadcast?: boolean;
@@ -39,56 +42,118 @@ type DeviceTokenRow = {
   presence_updated_at: string | null;
 };
 
-const PLAY_LABELS: Record<string, string> = {
-  warmup: "Échauffement",
-  training: "Entraînement",
-  match: "Match",
-  victory: "Victoire",
+const SOMEONE = "Quelqu'un";
+
+function truncatePreview(text: string, max = 120): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, max - 1)}…`;
+}
+
+async function fetchActorFirstName(
+  admin: ReturnType<typeof createClient>,
+  actorId: string | null,
+): Promise<string | null> {
+  if (!actorId || !UUID_RE.test(actorId)) return null;
+  const { data, error } = await admin
+    .from("profiles")
+    .select("first_name")
+    .eq("id", actorId)
+    .maybeSingle();
+  if (error) {
+    console.warn("[send-push] actor_name_lookup_failed", { actorId, message: error.message });
+    return null;
+  }
+  const name = typeof data?.first_name === "string" ? data.first_name.trim() : "";
+  return name || null;
+}
+
+type PushCopyContext = {
+  actorName?: string | null;
+  playType?: string | null;
+  messagePreview?: string | null;
 };
 
-const PUSH_COPY: Record<
-  PushKind,
-  (ctx: { playType?: string | null }) => { title: string; body: string }
-> = {
-  like: () => ({
-    title: "Nouveau like sur SPLove 💜",
-    body: "Découvre son profil dans tes likes :)",
-  }),
-  message: () => ({
-    title: "Nouveau message 💬",
-    body: "Tu as reçu un nouveau message sur SPLove.",
-  }),
-  match: () => ({
-    title: "C'est un match 💘",
-    body: "Vous pouvez lancer l'échange sur SPLove.",
-  }),
-  play_sent: ({ playType }) => {
-    const label = playType && PLAY_LABELS[playType] ? PLAY_LABELS[playType] : "Play";
-    return {
-      title: "Nouveau Play SPLove ❤️",
-      body: `Quelqu'un t'a envoyé un Play : ${label}.`,
-    };
-  },
-  activity_proposed: () => ({
-    title: "Proposition d'activité ⛰️",
-    body: "Une nouvelle activité sportive t'attend sur SPLove.",
-  }),
-  activity_counter: () => ({
-    title: "Contre-proposition 🔄",
-    body: "Un nouveau créneau d'activité a été proposé.",
-  }),
-  activity_accepted: () => ({
-    title: "Activité acceptée 🎯",
-    body: "Ton créneau a été accepté — confirmez votre rencontre.",
-  }),
-  meetup_confirmed: () => ({
-    title: "Rencontre confirmée 📍",
-    body: "Votre activité est confirmée sur SPLove.",
-  }),
-};
+function buildPushCopy(
+  kind: PushKind,
+  ctx: PushCopyContext,
+): { title: string; body: string } {
+  const name = ctx.actorName?.trim() || SOMEONE;
+  const preview = ctx.messagePreview?.trim() ? truncatePreview(ctx.messagePreview) : null;
 
+  switch (kind) {
+    case "like":
+      return {
+        title: "SPLove",
+        body: `${name} a aimé ton profil ❤️`,
+      };
+    case "match":
+      return {
+        title: "SPLove",
+        body: `C'est un match avec ${name} 🎉`,
+      };
+    case "message":
+      return {
+        title: name,
+        body: preview ?? `${name} vous a envoyé un message.`,
+      };
+    case "coup_franc":
+      return {
+        title: "SPLove",
+        body: preview ? `${name} : ${preview}` : `${name} t'a envoyé un Coup franc ⚽`,
+      };
+    case "play_sent": {
+      return {
+        title: "SPLove",
+        body: `${name} vous a envoyé une intention 👀`,
+      };
+    }
+    case "activity_proposed":
+      return {
+        title: "SPLove",
+        body: `${name} te propose une activité ⛰️`,
+      };
+    case "activity_counter":
+      return {
+        title: "SPLove",
+        body: `${name} a proposé un autre créneau 🔄`,
+      };
+    case "activity_accepted":
+      return {
+        title: "SPLove",
+        body: `${name} a accepté ton activité 🎯`,
+      };
+    case "meetup_confirmed":
+      return {
+        title: "SPLove",
+        body: `Rencontre confirmée avec ${name} 📍`,
+      };
+    case "ghost_ending":
+      return {
+        title: "Ton Mode discret touche à sa fin",
+        body: "Il te reste environ 30 minutes. Ensuite, ton profil pourra de nouveau apparaître sur Move.",
+      };
+    default:
+      return {
+        title: "SPLove",
+        body: "Tu as une nouvelle notification.",
+      };
+  }
+}
 const VALID_PUSH_ENVS = new Set<PushEnvironment>(["development", "staging", "production"]);
-const VALID_KINDS = new Set<string>(Object.keys(PUSH_COPY));
+const VALID_KINDS = new Set<string>([
+  "like",
+  "message",
+  "match",
+  "play_sent",
+  "coup_franc",
+  "activity_proposed",
+  "activity_counter",
+  "activity_accepted",
+  "meetup_confirmed",
+  "ghost_ending",
+]);
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -122,6 +187,11 @@ function isDevOnlyLog(): boolean {
 
 function pushLog(event: string, detail: Record<string, unknown>): void {
   if (!isDevOnlyLog() && event !== "push_send_audit") return;
+  console.log(`[send-push] ${event}`, detail);
+}
+
+/** Logs diagnostic always-on (no secrets, no token complet). */
+function pushDiag(event: string, detail: Record<string, unknown>): void {
   console.log(`[send-push] ${event}`, detail);
 }
 
@@ -167,6 +237,12 @@ function shouldSkipForPresence(
 
   if (kind === "meetup_confirmed") {
     if (activeRoute === "/mes-rencontres" || activeRoute.startsWith("/mes-rencontres/")) {
+      return true;
+    }
+  }
+
+  if (kind === "coup_franc") {
+    if (activeRoute === "/second-chances" || activeRoute.startsWith("/second-chances/")) {
       return true;
     }
   }
@@ -350,7 +426,7 @@ async function sendApns(
   const production = Deno.env.get("APNS_PRODUCTION") === "true";
   const host = production ? "api.push.apple.com" : "api.sandbox.push.apple.com";
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     aps: {
       alert: { title, body },
       sound: "default",
@@ -363,8 +439,10 @@ async function sendApns(
     profileId: data.profileId,
     actorId: data.actorId,
     proposalId: data.proposalId,
-    playType: data.playType,
   };
+  if (data.kind !== "play_sent" && data.playType) {
+    payload.playType = data.playType;
+  }
 
   const res = await fetch(`https://${host}/3/device/${deviceToken}`, {
     method: "POST",
@@ -465,7 +543,7 @@ async function sendFcm(
             profileId: data.profileId,
             actorId: data.actorId,
             proposalId: data.proposalId,
-            playType: data.playType,
+            ...(data.kind === "play_sent" || !data.playType ? {} : { playType: data.playType }),
           },
           android: {
             priority: "HIGH",
@@ -574,6 +652,7 @@ Deno.serve(async (req) => {
   const profileId = body.profileId?.trim() || actorId;
   const playType = body.playType?.trim() || null;
   const proposalId = body.proposalId?.trim() || null;
+  const messagePreview = body.messagePreview?.trim() || null;
 
   if (!recipientUserId || !UUID_RE.test(recipientUserId) || !kind || !route || !VALID_KINDS.has(kind)) {
     return jsonResponse({ error: "invalid_payload" }, 400);
@@ -592,8 +671,6 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: apnsGuard.reason }, 503);
   }
 
-  const copy = PUSH_COPY[kind]({ playType });
-
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   if (!supabaseUrl || !serviceKey) {
@@ -602,6 +679,18 @@ Deno.serve(async (req) => {
 
   const admin = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const actorName = await fetchActorFirstName(admin, actorId);
+  const copy = buildPushCopy(kind, { actorName, playType, messagePreview });
+
+  pushDiag("push_prepare", {
+    kind,
+    recipientUserId,
+    pushEnvironment: serverPushEnv,
+    hasActor: Boolean(actorId),
+    hasMessagePreview: Boolean(messagePreview),
+    actorNameResolved: Boolean(actorName),
   });
 
   if (await wasRecentlySent(admin, recipientUserId, kind, conversationId, proposalId)) {
@@ -632,7 +721,7 @@ Deno.serve(async (req) => {
     profileId: profileId ?? "",
     actorId: actorId ?? "",
     proposalId: proposalId ?? "",
-    playType: playType ?? "",
+    playType: kind === "play_sent" ? "" : (playType ?? ""),
   };
 
   const auditBase = {
@@ -652,7 +741,8 @@ Deno.serve(async (req) => {
       profileId,
       actorId,
       proposalId,
-      playType,
+      playType: kind === "play_sent" ? null : playType,
+      messagePreview,
       badge,
       pushEnvironment: serverPushEnv,
       triggerSource,
@@ -660,6 +750,11 @@ Deno.serve(async (req) => {
   };
 
   if (rows.length === 0) {
+    pushDiag("no_device_tokens", {
+      kind,
+      recipientUserId,
+      pushEnvironment: serverPushEnv,
+    });
     await writePushAuditLog(admin, {
       ...auditBase,
       sentCount: 0,
@@ -714,13 +809,15 @@ Deno.serve(async (req) => {
     errors,
   });
 
-  pushLog("send_complete", {
+  pushDiag("send_complete", {
     kind,
     recipientUserId,
     pushEnvironment: serverPushEnv,
+    tokenCount: rows.length,
     sent,
     skipped,
     badge,
+    errorCount: errors.length,
     errors: errors.slice(0, 3),
   });
 

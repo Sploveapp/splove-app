@@ -16,10 +16,9 @@ function SplashFooter() {
     <footer
       className="pointer-events-none w-full shrink-0 text-center"
       style={{
-        paddingBottom: "max(28px, env(safe-area-inset-bottom, 0px))",
+        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 28px)",
         paddingLeft: 24,
         paddingRight: 24,
-        transform: "translateY(-24px)",
       }}
     >
       <p
@@ -90,12 +89,15 @@ export function SplashScreen({ overlay = false }: Props) {
 
   return (
     <div
-      className={overlay ? "fixed inset-0 z-[99999]" : "relative min-h-[100dvh] w-full"}
+      className={overlay ? "fixed inset-0 z-[99999]" : "relative w-full"}
       style={{
         backgroundColor: "#0B0B0F",
-        minHeight: overlay ? undefined : "100dvh",
+        height: "100dvh",
+        maxHeight: "100dvh",
+        boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
+        overflow: "hidden",
       }}
       role="status"
       aria-live="polite"

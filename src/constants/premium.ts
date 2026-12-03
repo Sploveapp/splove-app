@@ -30,7 +30,7 @@ export const PAYWALL_FEATURES = [
 export const PAYWALL_PRICE_MONTHLY = "9,99";
 export const PAYWALL_PRICE_PERIOD = "mois";
 export const PAYWALL_PRICE_MONTHLY_FOUNDER = "9,99";
-export const PAYWALL_PRICE_MONTHLY_STANDARD = "13,99";
+export const PAYWALL_PRICE_MONTHLY_STANDARD = "14,99";
 
 export const ONE_SHOT_SECOND_CHANCE_OFFER = {
   id: "second_chance",

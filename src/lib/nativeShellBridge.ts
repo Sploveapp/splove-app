@@ -39,3 +39,12 @@ export function setNativeIconBadgeCount(count: number): void {
   const safe = Number.isFinite(count) ? Math.max(0, Math.min(999, Math.floor(count))) : 0;
   nativeShellHandler()?.postMessage({ iconBadgeCount: safe });
 }
+
+/** Badge pictogramme Messages sur la barre native iOS. */
+export function syncNativeBottomNavBadges(opts: { unreadMessagesCount: number }): void {
+  if (!usesNativeBottomNavigation()) return;
+  const safe = Number.isFinite(opts.unreadMessagesCount)
+    ? Math.max(0, Math.min(999, Math.floor(opts.unreadMessagesCount)))
+    : 0;
+  nativeShellHandler()?.postMessage({ unreadMessagesCount: safe });
+}

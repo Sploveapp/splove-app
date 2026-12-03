@@ -22,6 +22,7 @@ const COLUMN_ALLOWLIST = new Map([
   ["activity_proposals", new Set(["reminder_6h_sent", "reminder_18h_sent", "expired_notified", "match_id"])], // optionnel / legacy select
   ["sports", new Set(["is_featured"])], // seed / anciennes bases
   ["messages", new Set(["response"])], // clé dans metadata/payload JSON, pas une colonne SQL
+  ["blocks", new Set(["blocker", "blocked"])], // noms production (143 renomme blocker_id/blocked_id)
 ]);
 
 /** Tables/views the frontend may query; allowlisted if only in optional paths. */

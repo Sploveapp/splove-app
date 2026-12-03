@@ -1,0 +1,408 @@
+import { useCallback, useRef, useState, type CSSProperties } from "react";
+import {
+  APP_BG,
+  APP_BORDER,
+  APP_CARD,
+  APP_TEXT,
+  APP_TEXT_MUTED,
+  BRAND_BG,
+} from "../../constants/theme";
+import { useTranslation } from "../../i18n/useTranslation";
+import { useMoveProfilePhotoDisplay } from "../../hooks/useMoveProfilePhotoDisplay";
+import { supabase } from "../../lib/supabase";
+import { uploadProfilePhoto } from "../../lib/profilePhotoUpload";
+import {
+  ONBOARDING_MAX_PHOTOS,
+  ONBOARDING_MIN_PHOTOS,
+  countPersistedGalleryPhotos,
+  galleryIndexToProfilePhotoSlot,
+  hasDuplicateGalleryPhotos,
+  nextEmptyGallerySlotIndex,
+  normalizeGalleryUrls,
+  reorderOnboardingPhotoGallery,
+  removeOnboardingPhotoAtIndex,
+  setGalleryPhotoAsPrimary,
+} from "../../lib/onboardingPhotoGallery";
+
+const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
+const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+export type EditProfilePhotoGalleryProps = {
+  userId: string;
+  draftUrls: string[];
+  onDraftChange: (urls: string[]) => void;
+  uploadingSlotIndex: number | null;
+  onUploadingSlotChange: (index: number | null) => void;
+  photoError: string | null;
+  onPhotoError: (message: string | null) => void;
+  disabled?: boolean;
+};
+
+function GallerySlotImage({
+  storedRef,
+  userId,
+  localPreview,
+}: {
+  storedRef: string;
+  userId: string;
+  localPreview: string | null;
+}) {
+  const photo = useMoveProfilePhotoDisplay(storedRef, userId, "edit_profile.gallery");
+  const src = localPreview || photo.displaySrc;
+  if (!src) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          aspectRatio: "4 / 5",
+          borderRadius: 12,
+          background: APP_BORDER,
+          marginBottom: 10,
+        }}
+        aria-busy={photo.isPending}
+      />
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      style={{
+        width: "100%",
+        aspectRatio: "4 / 5",
+        objectFit: "cover",
+        borderRadius: 12,
+        marginBottom: 10,
+      }}
+    />
+  );
+}
+
+function slotLabel(index: number, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  if (index === 0) return t("photos.primary");
+  if (index === 1) return t("photos.secondary");
+  return t("onboarding_photo_extra", { n: index + 1 });
+}
+
+export function EditProfilePhotoGallery({
+  userId,
+  draftUrls,
+  onDraftChange,
+  uploadingSlotIndex,
+  onUploadingSlotChange,
+  photoError,
+  onPhotoError,
+  disabled = false,
+}: EditProfilePhotoGalleryProps) {
+  const { t } = useTranslation();
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [localPreviews, setLocalPreviews] = useState<(string | null)[]>(() =>
+    Array.from({ length: ONBOARDING_MAX_PHOTOS }, () => null),
+  );
+
+  const gallery = normalizeGalleryUrls(draftUrls);
+  const persistedCount = countPersistedGalleryPhotos(gallery);
+  const canAddMore = persistedCount < ONBOARDING_MAX_PHOTOS && nextEmptyGallerySlotIndex(gallery) >= 0;
+  const busy = disabled || uploadingSlotIndex !== null;
+
+  const handleFile = useCallback(
+    async (file: File | null | undefined, slotIndex: number) => {
+      if (!file) return;
+      onPhotoError(null);
+      if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
+        onPhotoError(t("onboarding_photo_err_format"));
+        return;
+      }
+      if (file.size > PHOTO_MAX_BYTES) {
+        onPhotoError(t("photos.file_too_large"));
+        return;
+      }
+
+      const preview = URL.createObjectURL(file);
+      setLocalPreviews((prev) => {
+        const next = [...prev];
+        next[slotIndex] = preview;
+        return next;
+      });
+      onUploadingSlotChange(slotIndex);
+
+      try {
+        const uploadSlot = galleryIndexToProfilePhotoSlot(slotIndex);
+        const uploaded = await uploadProfilePhoto(supabase, userId, file, uploadSlot);
+        const nextUrls = normalizeGalleryUrls(gallery);
+        nextUrls[slotIndex] = uploaded.storedRef;
+
+        if (hasDuplicateGalleryPhotos(nextUrls)) {
+          onPhotoError(t("onboarding_photo_err_duplicate"));
+          return;
+        }
+
+        onDraftChange(nextUrls);
+      } catch {
+        onPhotoError(t("onboarding_photo_err_upload_failed"));
+      } finally {
+        onUploadingSlotChange(null);
+        setLocalPreviews((prev) => {
+          const next = [...prev];
+          if (next[slotIndex]?.startsWith("blob:")) URL.revokeObjectURL(next[slotIndex]!);
+          next[slotIndex] = null;
+          return next;
+        });
+      }
+    },
+    [gallery, onDraftChange, onPhotoError, onUploadingSlotChange, t, userId],
+  );
+
+  const handleRemove = useCallback(
+    (slotIndex: number) => {
+      if (busy) return;
+      if (persistedCount <= ONBOARDING_MIN_PHOTOS) {
+        onPhotoError(t("edit_profile_photos_min_two"));
+        return;
+      }
+      onPhotoError(null);
+      onDraftChange(removeOnboardingPhotoAtIndex(gallery, slotIndex));
+    },
+    [busy, gallery, onDraftChange, onPhotoError, persistedCount, t],
+  );
+
+  const handleMove = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (busy) return;
+      if (toIndex < 0 || toIndex >= ONBOARDING_MAX_PHOTOS) return;
+      if (!gallery[fromIndex]?.trim()) return;
+      onPhotoError(null);
+      onDraftChange(reorderOnboardingPhotoGallery(gallery, fromIndex, toIndex));
+    },
+    [busy, gallery, onDraftChange, onPhotoError],
+  );
+
+  const handleSetPrimary = useCallback(
+    (index: number) => {
+      if (busy || index <= 0) return;
+      if (!gallery[index]?.trim()) return;
+      onPhotoError(null);
+      onDraftChange(setGalleryPhotoAsPrimary(gallery, index));
+    },
+    [busy, gallery, onDraftChange, onPhotoError],
+  );
+
+  const visibleIndices = new Set<number>();
+  for (let i = 0; i < ONBOARDING_MIN_PHOTOS; i++) visibleIndices.add(i);
+  for (let i = 0; i < ONBOARDING_MAX_PHOTOS; i++) {
+    if (gallery[i]?.trim()) visibleIndices.add(i);
+  }
+  if (canAddMore) {
+    const emptyIdx = nextEmptyGallerySlotIndex(gallery);
+    if (emptyIdx >= 0) visibleIndices.add(emptyIdx);
+  }
+
+  const sortedVisible = [...visibleIndices].sort((a, b) => a - b);
+
+  const actionBtn: CSSProperties = {
+    flex: 1,
+    border: `1px solid ${APP_BORDER}`,
+    borderRadius: 10,
+    background: APP_CARD,
+    color: APP_TEXT,
+    padding: "8px 10px",
+    fontSize: 12,
+    fontWeight: 600,
+    cursor: busy ? "default" : "pointer",
+    opacity: busy ? 0.55 : 1,
+  };
+
+  return (
+    <div>
+      <p style={{ margin: "0 0 10px", fontSize: 12, color: APP_TEXT_MUTED, lineHeight: 1.45 }}>
+        {t("edit_profile_photos_hint", { min: ONBOARDING_MIN_PHOTOS, max: ONBOARDING_MAX_PHOTOS })}
+      </p>
+      <p style={{ margin: "0 0 12px", fontSize: 11, fontWeight: 600, color: APP_TEXT_MUTED }}>
+        {t("onboarding_photo_gallery_count", { count: persistedCount, max: ONBOARDING_MAX_PHOTOS })}
+      </p>
+
+      {uploadingSlotIndex !== null ? (
+        <p style={{ margin: "0 0 10px", fontSize: 12, color: APP_TEXT_MUTED }} aria-live="polite">
+          {t("onboarding_photo_upload_progress")}
+        </p>
+      ) : null}
+
+      {photoError ? (
+        <p style={{ margin: "0 0 10px", fontSize: 12, color: BRAND_BG }} role="alert">
+          {photoError}
+        </p>
+      ) : null}
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))",
+          gap: 12,
+        }}
+      >
+        {sortedVisible.map((slotIndex) => {
+          const savedUrl = gallery[slotIndex]?.trim() ?? "";
+          const isUploading = uploadingSlotIndex === slotIndex;
+          const isPrimary = slotIndex === 0;
+
+          return (
+            <div
+              key={slotIndex}
+              style={{
+                border: `1px solid ${APP_BORDER}`,
+                borderRadius: 14,
+                padding: 10,
+                background: APP_BG,
+              }}
+            >
+              <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, color: APP_TEXT_MUTED }}>
+                {slotLabel(slotIndex, t)}
+                {isPrimary && savedUrl ? (
+                  <span style={{ marginLeft: 6, fontSize: 10, color: BRAND_BG }}>
+                    ({t("onboarding_photo_primary")})
+                  </span>
+                ) : null}
+              </p>
+
+              <input
+                ref={(el) => {
+                  inputRefs.current[slotIndex] = el;
+                }}
+                id={`edit-photo-slot-${slotIndex}`}
+                type="file"
+                accept={PHOTO_ACCEPT}
+                disabled={busy}
+                onChange={(e) => {
+                  void handleFile(e.target.files?.[0], slotIndex);
+                  e.target.value = "";
+                }}
+                style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
+              />
+
+              {savedUrl ? (
+                <GallerySlotImage
+                  storedRef={savedUrl}
+                  userId={userId}
+                  localPreview={localPreviews[slotIndex]}
+                />
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => inputRefs.current[slotIndex]?.click()}
+                  style={{
+                    width: "100%",
+                    aspectRatio: "4 / 5",
+                    borderRadius: 12,
+                    marginBottom: 10,
+                    border: `2px dashed ${APP_BORDER}`,
+                    background: APP_CARD,
+                    color: APP_TEXT_MUTED,
+                    fontSize: 28,
+                    fontWeight: 300,
+                    cursor: busy ? "default" : "pointer",
+                    opacity: busy ? 0.55 : 1,
+                  }}
+                  aria-label={t("edit_profile_photos_add_slot")}
+                >
+                  +
+                </button>
+              )}
+
+              {isUploading ? (
+                <p style={{ margin: "0 0 8px", fontSize: 11, color: APP_TEXT_MUTED }}>
+                  {t("onboarding_photo_upload_progress")}
+                </p>
+              ) : null}
+
+              {savedUrl ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    style={actionBtn}
+                    onClick={() => inputRefs.current[slotIndex]?.click()}
+                  >
+                    {t("replace_photo")}
+                  </button>
+                  {!isPrimary ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      style={actionBtn}
+                      onClick={() => handleSetPrimary(slotIndex)}
+                    >
+                      {t("edit_profile_photos_set_primary")}
+                    </button>
+                  ) : null}
+                  {persistedCount > ONBOARDING_MIN_PHOTOS ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      style={actionBtn}
+                      onClick={() => handleRemove(slotIndex)}
+                    >
+                      {t("onboarding_photo_remove")}
+                    </button>
+                  ) : null}
+                  {slotIndex > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      style={{ ...actionBtn, flex: "0 0 auto", minWidth: 36 }}
+                      onClick={() => handleMove(slotIndex, slotIndex - 1)}
+                      aria-label={t("onboarding_photo_move_up")}
+                    >
+                      ↑
+                    </button>
+                  ) : null}
+                  {slotIndex < ONBOARDING_MAX_PHOTOS - 1 && gallery[slotIndex + 1]?.trim() ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      style={{ ...actionBtn, flex: "0 0 auto", minWidth: 36 }}
+                      onClick={() => handleMove(slotIndex, slotIndex + 1)}
+                      aria-label={t("onboarding_photo_move_down")}
+                    >
+                      ↓
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {canAddMore && !busy ? (
+        <button
+          type="button"
+          onClick={() => {
+            const idx = nextEmptyGallerySlotIndex(gallery);
+            if (idx >= 0) inputRefs.current[idx]?.click();
+          }}
+          style={{
+            marginTop: 12,
+            width: "100%",
+            border: `2px dashed ${APP_BORDER}`,
+            borderRadius: 12,
+            background: APP_CARD,
+            color: APP_TEXT_MUTED,
+            padding: "12px",
+            fontSize: 13,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {t("onboarding_photo_add_more")}
+        </button>
+      ) : null}
+
+      {persistedCount < ONBOARDING_MIN_PHOTOS ? (
+        <p style={{ margin: "10px 0 0", fontSize: 11, color: APP_TEXT_MUTED }}>
+          {t("edit_profile_photos_min_two")}
+        </p>
+      ) : null}
+    </div>
+  );
+}

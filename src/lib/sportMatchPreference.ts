@@ -4,6 +4,9 @@
 
 export type SportMatchPreferenceDb = "same_sports" | "open_to_different_sports" | "both";
 
+/** Valeurs sélectionnables à l'onboarding (sans l'ancienne option « Mix sportif » / `both`). */
+export type OnboardingSportMatchPreference = "same_sports" | "open_to_different_sports";
+
 const ALLOWED: readonly SportMatchPreferenceDb[] = [
   "same_sports",
   "open_to_different_sports",
@@ -13,6 +16,12 @@ const ALLOWED: readonly SportMatchPreferenceDb[] = [
 export function parseSportMatchPreference(raw: unknown): SportMatchPreferenceDb {
   const s = typeof raw === "string" ? raw.trim() : "";
   return (ALLOWED as readonly string[]).includes(s) ? (s as SportMatchPreferenceDb) : "same_sports";
+}
+
+/** Onboarding — mappe l'ancienne valeur `both` sans erreur ; n'expose que les 2 choix actuels. */
+export function normalizeOnboardingSportMatchPreference(raw: unknown): OnboardingSportMatchPreference {
+  const parsed = parseSportMatchPreference(raw);
+  return parsed === "both" ? "open_to_different_sports" : parsed;
 }
 
 /** Trace DB → scoring (évite confusion raw `both` vs parse fallback `same_sports`). */

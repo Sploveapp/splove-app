@@ -18,7 +18,7 @@ import {
   isGoogleSignInOverlayMounted,
   showGoogleSignInOverlay,
 } from "./googleSignInOverlay";
-import { showSploveIosOAuthConnectingMask } from "./sploveIosGoogleOAuth";
+import { showSploveIosOAuthConnectingMask, hideSploveIosOAuthMask } from "./sploveIosGoogleOAuth";
 
 /** Flux Google OAuth navigateur sur Capacitor iOS (hors Android, hors web). */
 export function isIosGoogleOAuthBrowserFlow(): boolean {
@@ -75,7 +75,12 @@ export function hideIosGoogleOAuthConnectingOverlay(
   }
   if (!iosOAuthConnectingVisible && !isGoogleSignInOverlayMounted()) return;
   iosOAuthConnectingVisible = false;
-  hideGoogleSignInOverlay(trigger);
+  if (options?.force) {
+    hideGoogleSignInOverlay(trigger, { force: true });
+  } else {
+    hideGoogleSignInOverlay(trigger);
+  }
+  void hideSploveIosOAuthMask();
   logOAuthMaskHide(trigger);
   console.log("IOS_GOOGLE_OAUTH_DISPLAY_HIDE", { trigger });
 }

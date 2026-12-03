@@ -1,4 +1,10 @@
 import { supabase } from "./supabase";
+import {
+  isServerAccountDeletedStatus,
+  readAccountDeletionStatus,
+  shouldBlockProfileRecreation,
+} from "./accountDeletionGuard";
+import { clearPersistedAuthSession } from "./clearPersistedAuthSession";
 import { ensureProfileRowForAuthUserId } from "./authProfileSync";
 import { resolvePostOAuthPath } from "./profileSelect";
 import { isNativeCapacitorApp } from "./authRedirect";
@@ -92,6 +98,21 @@ export async function completePostGoogleAuth(sessionUserId: string, reason: stri
   }
   markOAuthSessionAt();
   clearOAuthCallbackUrl();
+
+  const deletionStatus = await readAccountDeletionStatus(sessionUserId);
+  if (isServerAccountDeletedStatus(deletionStatus)) {
+    navigateAfterOAuth("/auth");
+    await clearPersistedAuthSession();
+    await supabase.auth.signOut({ scope: "local" });
+    await clearPersistedAuthSession();
+    forceReleaseOAuthUx("account_deletion_in_progress");
+    return true;
+  }
+  if (shouldBlockProfileRecreation(deletionStatus)) {
+    navigateAfterOAuth("/account-settings");
+    forceReleaseOAuthUx("account_deletion_incomplete");
+    return true;
+  }
 
   if (isNativeGoogle) {
     await ensureProfileRowForAuthUserId(sessionUserId);

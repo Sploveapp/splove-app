@@ -1,25 +1,38 @@
 /**
  * Rayon Discover SPLove — valeurs fixes produit (km).
  *
- * SPLove+ — mode voyage / zone future : le centre de recherche pourra être
- * `profiles.passport_city` (+ lat/lng associées en migration dédiée) ou des
- * colonnes `discovery_center_*`, tout en réutilisant ces rayons avec
- * `profile_distances_from_viewer`-style RPC paramétré par ce centre au lieu du
- * domicile `profiles.latitude/longitude`.
+ * Destination (SPLove+) : centre de recherche temporaire via `profiles.travel_*`
+ * sans altérer `profiles.latitude/longitude` (GPS réel conservé).
  */
 export const DISCOVERY_RADIUS_KM_ALLOWED = [10, 25, 50, 100] as const;
 
 export type DiscoveryRadiusKm = (typeof DISCOVERY_RADIUS_KM_ALLOWED)[number];
 
-export function isValidDiscoveryRadiusKm(n: unknown): n is DiscoveryRadiusKm {
-  if (typeof n !== "number" || !Number.isFinite(n)) return false;
-  const r = Math.round(n);
+/** Nombre fini, y compris une chaîne renvoyée par PostgREST (`"100"`). */
+export function parseFiniteCoordinate(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string") {
+    const n = Number(v.trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function parseRadiusNumber(n: unknown): number | null {
+  return parseFiniteCoordinate(n);
+}
+
+export function isValidDiscoveryRadiusKm(n: unknown): boolean {
+  const parsed = parseRadiusNumber(n);
+  if (parsed == null) return false;
+  const r = Math.round(parsed);
   return (DISCOVERY_RADIUS_KM_ALLOWED as readonly number[]).includes(r);
 }
 
 export function normalizeDiscoveryRadiusKm(n: unknown): DiscoveryRadiusKm | null {
-  if (typeof n !== "number" || !Number.isFinite(n)) return null;
-  const r = Math.round(n);
+  const parsed = parseRadiusNumber(n);
+  if (parsed == null) return null;
+  const r = Math.round(parsed);
   return (DISCOVERY_RADIUS_KM_ALLOWED as readonly number[]).includes(r)
     ? (r as DiscoveryRadiusKm)
     : null;
@@ -70,18 +83,85 @@ export function takeDiscoverProfilesWithValidGps<
   return out;
 }
 
-export function viewerHasDiscoverSearchCoords(p: {
+export type DiscoverViewerGeoFields = {
   latitude?: number | null;
   longitude?: number | null;
   discovery_radius_km?: number | null;
-}): boolean {
-  const lat =
-    typeof p.latitude === "number" && Number.isFinite(p.latitude) ? p.latitude : null;
-  const lng =
-    typeof p.longitude === "number" && Number.isFinite(p.longitude) ? p.longitude : null;
-  return (
-    lat != null &&
-    lng != null &&
-    normalizeDiscoveryRadiusKm(p.discovery_radius_km ?? null) != null
-  );
+  travel_location_enabled?: boolean | null;
+  travel_latitude?: number | null;
+  travel_longitude?: number | null;
+  travel_radius_km?: number | null;
+};
+
+export type EffectiveDiscoverSearchLocation = {
+  latitude: number;
+  longitude: number;
+  radius_km: DiscoveryRadiusKm;
+  source: "current" | "destination";
+};
+
+/** Aligné sur `user_has_feature('destination')` côté SQL. Défaut : non habilité. */
+export type DiscoverSearchLocationOptions = {
+  destinationEntitled?: boolean;
+};
+
+function finiteCoord(v: unknown): number | null {
+  return parseFiniteCoordinate(v);
+}
+
+/** Centre et rayon utilisés par Move pour filtrer / scorer les candidats. */
+export function resolveEffectiveDiscoverSearchLocation(
+  p: DiscoverViewerGeoFields,
+  opts?: DiscoverSearchLocationOptions,
+): EffectiveDiscoverSearchLocation | null {
+  const destinationEntitled = opts?.destinationEntitled === true;
+  if (p.travel_location_enabled === true && destinationEntitled) {
+    const tLat = finiteCoord(p.travel_latitude);
+    const tLng = finiteCoord(p.travel_longitude);
+    const tRadius = normalizeDiscoveryRadiusKm(p.travel_radius_km ?? null);
+    if (tLat != null && tLng != null && tRadius != null) {
+      return {
+        latitude: tLat,
+        longitude: tLng,
+        radius_km: tRadius,
+        source: "destination",
+      };
+    }
+  }
+
+  const lat = finiteCoord(p.latitude);
+  const lng = finiteCoord(p.longitude);
+  const radius = normalizeDiscoveryRadiusKm(p.discovery_radius_km ?? null);
+  if (lat != null && lng != null && radius != null) {
+    return {
+      latitude: lat,
+      longitude: lng,
+      radius_km: radius,
+      source: "current",
+    };
+  }
+  return null;
+}
+
+/** Profil viewer prêt pour le chargement Discover (position réelle ou Destination). */
+export function viewerHasDiscoverSearchCoords(
+  p: DiscoverViewerGeoFields,
+  opts?: DiscoverSearchLocationOptions,
+): boolean {
+  return resolveEffectiveDiscoverSearchLocation(p, opts) != null;
+}
+
+/** Objet viewer avec lat/lng/radius effectifs pour distance + scoring (GPS réel intact en base). */
+export function buildDiscoverSearchViewer<T extends DiscoverViewerGeoFields>(
+  viewer: T,
+  opts?: DiscoverSearchLocationOptions,
+): (T & { latitude: number; longitude: number; discovery_radius_km: DiscoveryRadiusKm }) | null {
+  const effective = resolveEffectiveDiscoverSearchLocation(viewer, opts);
+  if (!effective) return null;
+  return {
+    ...viewer,
+    latitude: effective.latitude,
+    longitude: effective.longitude,
+    discovery_radius_km: effective.radius_km,
+  };
 }

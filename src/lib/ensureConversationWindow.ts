@@ -1,6 +1,11 @@
 import { supabase } from "./supabase";
 import { parseProfileIntent, PROFILE_INTENT_AMOUR } from "./profileIntent";
-import { findFemmeProfileIdInPair, isStrictFemmeHommePair } from "./chatFirstMessagePolicy";
+import {
+  findFemmeProfileIdInPair,
+  getFirstFreeTextMessageSenderId,
+  isFreeTextChatMessage,
+  isStrictFemmeHommePair,
+} from "./chatFirstMessagePolicy";
 
 export type EnsureConversationWindowParams = {
   conversationId: string;
@@ -68,6 +73,27 @@ export async function ensureConversationWindow(params: EnsureConversationWindowP
     let allowedFirstSenderId: string | null = null;
     if (bothAmour && isStrictFemmeHommePair(pSelf.gender, pPartner.gender)) {
       allowedFirstSenderId = findFemmeProfileIdInPair(profiles);
+    }
+
+    const { data: existingMessages, error: messagesErr } = await supabase
+      .from("messages")
+      .select("sender_id, message_type")
+      .eq("conversation_id", conversationId);
+    if (messagesErr) {
+      console.warn("[ensureConversationWindow] messages:", messagesErr.message);
+    } else if (allowedFirstSenderId) {
+      const femmeSentFreeText = (existingMessages ?? []).some(
+        (row) =>
+          row.sender_id === allowedFirstSenderId && isFreeTextChatMessage(row),
+      );
+      if (femmeSentFreeText) {
+        allowedFirstSenderId = null;
+      }
+    } else {
+      const firstSenderId = getFirstFreeTextMessageSenderId(existingMessages ?? []);
+      if (firstSenderId) {
+        allowedFirstSenderId = null;
+      }
     }
 
     const now = new Date();

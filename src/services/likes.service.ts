@@ -370,45 +370,26 @@ export async function getLikesReceived(
   const relationByLikerId = new Map<string, { is_match: boolean; match_id: string | null; conversation_id: string | null }>();
 
   if (fromIds.length > 0) {
-    let matchRows: MatchRelationRow[] = [];
-    const relationWithConversationA = await supabase
+    const relationA = await supabase
       .from("matches")
-      .select("id, user_a, user_b, conversation_id")
+      .select("id, user_a, user_b")
       .eq("user_a", currentUserId)
       .in("user_b", fromIds);
-    const relationWithConversationB = await supabase
+    const relationB = await supabase
       .from("matches")
-      .select("id, user_a, user_b, conversation_id")
+      .select("id, user_a, user_b")
       .eq("user_b", currentUserId)
       .in("user_a", fromIds);
 
-    if (relationWithConversationA.error || relationWithConversationB.error) {
-      const relationFallbackA = await supabase
-        .from("matches")
-        .select("id, user_a, user_b")
-        .eq("user_a", currentUserId)
-        .in("user_b", fromIds);
-      const relationFallbackB = await supabase
-        .from("matches")
-        .select("id, user_a, user_b")
-        .eq("user_b", currentUserId)
-        .in("user_a", fromIds);
-      if (!relationFallbackA.error && !relationFallbackB.error) {
-        matchRows = [
-          ...((relationFallbackA.data ?? []) as MatchRelationRow[]),
-          ...((relationFallbackB.data ?? []) as MatchRelationRow[]),
-        ];
-      }
-    } else {
-      matchRows = [
-        ...((relationWithConversationA.data ?? []) as MatchRelationRow[]),
-        ...((relationWithConversationB.data ?? []) as MatchRelationRow[]),
-      ];
-    }
+    const matchRows: MatchRelationRow[] =
+      relationA.error || relationB.error
+        ? []
+        : [
+            ...((relationA.data ?? []) as MatchRelationRow[]),
+            ...((relationB.data ?? []) as MatchRelationRow[]),
+          ];
 
-    const matchIdsWithoutConversation = matchRows
-      .filter((m) => !m.conversation_id)
-      .map((m) => m.id);
+    const matchIdsWithoutConversation = matchRows.map((m) => m.id);
     const conversationIdByMatchId = new Map<string, string>();
     if (matchIdsWithoutConversation.length > 0) {
       const convRes = await supabase
@@ -429,7 +410,7 @@ export async function getLikesReceived(
       relationByLikerId.set(likerId, {
         is_match: true,
         match_id: m.id,
-        conversation_id: m.conversation_id ?? conversationIdByMatchId.get(m.id) ?? null,
+        conversation_id: conversationIdByMatchId.get(m.id) ?? null,
       });
     }
   }

@@ -44,11 +44,21 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+def servicesJSON = file('google-services.json')
+def isReleaseBuild = gradle.startParameter.taskNames.any { taskName ->
+    taskName.toLowerCase().contains('release')
+}
+
+if (isReleaseBuild && !servicesJSON.exists()) {
+    throw new GradleException(
+        "google-services.json manquant pour une build Release Android.\n" +
+        "Téléchargez le fichier depuis Firebase Console (projet SPLove, application Android com.splove.app)\n" +
+        "et placez-le ici : android/app/google-services.json"
+    )
+}
+
+if (servicesJSON.exists()) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.warn("google-services.json not found — push Android désactivé (build Debug/local autorisée)")
 }

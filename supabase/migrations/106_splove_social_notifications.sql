@@ -18,15 +18,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_in_app_notifications_user_dedupe
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.splove_profile_first_name(p_user_id uuid)
 RETURNS text
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT COALESCE(NULLIF(TRIM(p.first_name), ''), 'Quelqu''un')
-  FROM public.profiles p
-  WHERE p.id = p_user_id
-  LIMIT 1;
+DECLARE
+  v_name text;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'first_name'
+  ) THEN
+    SELECT COALESCE(NULLIF(TRIM(p.first_name), ''), 'Quelqu''un')
+    INTO v_name
+    FROM public.profiles p
+    WHERE p.id = p_user_id
+    LIMIT 1;
+    RETURN COALESCE(v_name, 'Quelqu''un');
+  END IF;
+  RETURN 'Quelqu''un';
+END;
 $$;
 
 REVOKE ALL ON FUNCTION public.splove_profile_first_name(uuid) FROM PUBLIC;

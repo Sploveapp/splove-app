@@ -1,5 +1,5 @@
 import { supabase } from "./supabase";
-import { isNativeOAuthCallbackUrl } from "./authRedirect";
+import { isNativeOAuthCallbackUrl, isNativePasswordRecoveryUrl } from "./authRedirect";
 import { formatExchangeCodeLog, formatSetSessionLog } from "./oauthLogSanitize";
 import { logPkceStorageKeys } from "./oauthPkceDiagnostics";
 import { logOAuthSuccess } from "./oauthSessionRecoveryDiag";
@@ -45,7 +45,7 @@ export function parseOAuthCallbackParams(inputUrl: string): OAuthCallbackParams 
 
   if (hashStart !== -1) {
     let hashPart = url.slice(hashStart + 1);
-    const routePrefix = hashPart.match(/^\/?(?:auth\/callback|login-callback)\/?/i);
+    const routePrefix = hashPart.match(/^\/?(?:auth\/callback|auth\/recovery|login-callback|reset-password)\/?/i);
     if (routePrefix) {
       hashPart = hashPart.slice(routePrefix[0].length);
     }
@@ -68,6 +68,30 @@ export function parseOAuthCallbackParams(inputUrl: string): OAuthCallbackParams 
     accessToken,
     refreshToken,
   };
+}
+
+/** `type=recovery` dans le fragment/query Supabase (reset password). */
+export function parseCallbackAuthType(inputUrl: string): string | null {
+  const url = inputUrl.trim();
+  const merged = new URLSearchParams();
+  const queryStart = url.indexOf("?");
+  const hashStart = url.indexOf("#");
+  if (queryStart !== -1) {
+    const end = hashStart !== -1 && hashStart > queryStart ? hashStart : url.length;
+    appendSearchParams(merged, url.slice(queryStart + 1, end));
+  }
+  if (hashStart !== -1) {
+    let hashPart = url.slice(hashStart + 1);
+    const routePrefix = hashPart.match(/^\/?(?:auth\/callback|auth\/recovery|login-callback|reset-password)\/?/i);
+    if (routePrefix) {
+      hashPart = hashPart.slice(routePrefix[0].length);
+    }
+    appendSearchParams(merged, hashPart);
+  }
+  if ([...merged.keys()].length === 0) {
+    appendSearchParams(merged, url);
+  }
+  return merged.get("type");
 }
 
 function mergeParams(a: OAuthCallbackParams, b: OAuthCallbackParams): OAuthCallbackParams {
@@ -172,7 +196,7 @@ export async function establishSupabaseSessionFromOAuthCallbackUrl(callbackUrl: 
 }> {
   const windowHref = typeof window !== "undefined" ? window.location.href : "";
   // Deep link natif : ne pas fusionner location.href (évite double parse / mauvais code).
-  const params = isNativeOAuthCallbackUrl(callbackUrl)
+  const params = isNativeOAuthCallbackUrl(callbackUrl) || isNativePasswordRecoveryUrl(callbackUrl)
     ? parseOAuthCallbackParams(callbackUrl)
     : mergeOAuthCallbackParams(callbackUrl, windowHref);
 
@@ -180,6 +204,12 @@ export async function establishSupabaseSessionFromOAuthCallbackUrl(callbackUrl: 
     hasCode: params.hasCode,
     hasAccessToken: params.hasAccessToken,
     hasRefreshToken: params.hasRefreshToken,
+  });
+  console.log("[OAUTH_TS] establish_session_parsed", {
+    hasCode: params.hasCode,
+    hasAccessToken: params.hasAccessToken,
+    hasRefreshToken: params.hasRefreshToken,
+    callbackIsNative: isNativeOAuthCallbackUrl(callbackUrl),
   });
 
   if (params.hasAccessToken && params.accessToken) {
@@ -202,11 +232,17 @@ export async function establishSupabaseSessionFromOAuthCallbackUrl(callbackUrl: 
   if (params.hasCode && params.code) {
     await logPkceStorageKeys("PKCE_KEYS_BEFORE_EXCHANGE");
     console.log("EXCHANGE_CODE_START", { codeLength: params.code.length });
+    console.log("[OAUTH_TS] exchange_code_for_session_call", {
+      codeLength: params.code.length,
+    });
 
     const exchangeInput = params.code;
     const exchanged = await supabase.auth.exchangeCodeForSession(exchangeInput);
     if (!exchanged.error && exchanged.data.session?.user?.id) {
       console.log("EXCHANGE_CODE_SUCCESS", {
+        userId: exchanged.data.session.user.id,
+      });
+      console.log("[OAUTH_TS] exchange_code_for_session_success", {
         userId: exchanged.data.session.user.id,
       });
       console.log("[AuthCallback] exchangeCodeForSession", formatExchangeCodeLog(exchanged));
@@ -217,6 +253,10 @@ export async function establishSupabaseSessionFromOAuthCallbackUrl(callbackUrl: 
 
     const failMessage = exchanged.error?.message ?? "exchange returned no session";
     console.log("EXCHANGE_CODE_ERROR", { message: failMessage });
+    console.log("[OAUTH_TS] exchange_code_for_session_error", {
+      message: failMessage,
+      errorCode: exchanged.error?.code ?? null,
+    });
     console.log("[AuthCallback] exchangeCodeForSession", formatExchangeCodeLog(exchanged));
     await logPkceStorageKeys("PKCE_KEYS_AFTER_EXCHANGE");
     return { ok: false, method: "exchangeCodeForSession", error: failMessage };

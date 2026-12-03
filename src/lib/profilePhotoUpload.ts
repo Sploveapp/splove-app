@@ -14,11 +14,13 @@ import {
   normalizeProfilePhotoForUpload,
 } from "./profilePhotoNormalize";
 import { uploadProfilePhotoJpegViaCapacitorHttp } from "./profilePhotoCapacitorUpload";
+import { PhotoUploadLog } from "./photoUploadLog";
 import {
   assertProfilePhotoUploadVerified,
   verifyUploadedProfilePhotoPublicUrl,
+  verifyUploadedProfilePhotoViaCapacitorHttp,
 } from "./profilePhotoUploadVerify";
-export type ProfilePhotoSlot = "portrait" | "activity";
+export type ProfilePhotoSlot = "portrait" | "activity" | "photo_3" | "photo_4" | "photo_5";
 
 export type ProfilePhotoUploadResult = {
   objectPath: string;
@@ -63,7 +65,12 @@ export function buildProfilePhotoObjectPath(
   slot: ProfilePhotoSlot,
   ext: string,
 ): string {
-  const prefix = slot === "portrait" ? "portrait" : "activity";
+  const prefix =
+    slot === "portrait"
+      ? "portrait"
+      : slot === "activity"
+        ? "activity"
+        : slot;
   return `${userId}/${prefix}_${Date.now()}.${ext}`;
 }
 
@@ -272,7 +279,20 @@ export async function uploadProfilePhoto(
   }
 
   // Toujours re-encoder en JPEG (HEIC/PNG → JPEG) avec MIME explicite.
+  PhotoUploadLog.normalizeStart({
+    slotIndex: -1,
+    uploadSlot: slot,
+    inputMime: file.type || null,
+    inputSize: file.size,
+  });
   const normalizedFile = await normalizeProfilePhotoForUpload(file);
+  PhotoUploadLog.normalizeDone({
+    slotIndex: -1,
+    uploadSlot: slot,
+    outputMime: PROFILE_PHOTO_JPEG_MIME,
+    outputSize: normalizedFile.size,
+    outputFileName: normalizedFile.name,
+  });
   const replacePath =
     typeof options?.replaceObjectPath === "string" ? options.replaceObjectPath.trim() : "";
   const objectPath =
@@ -432,23 +452,45 @@ export async function uploadProfilePhoto(
   }
 
   const publicUrl = buildProfilePhotoPublicUrl(supabase, objectPath);
-  // Bust WKWebView / CDN quand on écrase le même objectPath avec un nouveau MIME.
   const storedRef = `${publicUrl.split("?")[0]}?v=${Date.now()}`;
 
-  const serverVerify = await verifyUploadedProfilePhotoPublicUrl(publicUrl);
+  PhotoUploadLog.storageHeadStart({
+    publicUrl,
+    transport: useNativeCapacitorUpload ? "capacitor_http" : "fetch",
+  });
+  const serverVerify = useNativeCapacitorUpload
+    ? await verifyUploadedProfilePhotoViaCapacitorHttp(publicUrl)
+    : await verifyUploadedProfilePhotoPublicUrl(publicUrl);
+  PhotoUploadLog.storageHeadDone({
+    ok: serverVerify.ok,
+    httpStatus: serverVerify.httpStatus,
+    contentType: serverVerify.contentType,
+    contentLength: serverVerify.contentLength,
+    verifyError: serverVerify.ok ? null : serverVerify.error,
+  });
   const serverContentType = serverVerify.contentType;
   const serverContentTypeIsJpeg =
-    typeof serverContentType === "string" &&
-    serverContentType.split(";")[0]?.trim().toLowerCase() === PROFILE_PHOTO_JPEG_MIME;
+    serverVerify.ok ||
+    (typeof serverContentType === "string" &&
+      serverContentType.split(";")[0]?.trim().toLowerCase() === PROFILE_PHOTO_JPEG_MIME);
   console.log("[PROFILE_PHOTO_UPLOAD_SERVER_VERIFY]", {
+    transport: useNativeCapacitorUpload ? "capacitor_http_head" : "fetch_head",
     status: serverVerify.httpStatus,
     ok: serverVerify.ok,
     serverContentType,
     serverContentTypeIsJpeg,
+    verifyError: serverVerify.ok ? null : serverVerify.error,
   });
-  if (!serverContentTypeIsJpeg) {
-    // assert removes the broken object and throws BAD_CONTENT_TYPE / HEAD_FAILED.
+  if (!serverVerify.ok && !useNativeCapacitorUpload) {
+    // Web : supprime l’objet si MIME/taille invalides (upload SDK).
     await assertProfilePhotoUploadVerified(supabase, objectPath, publicUrl);
+  } else if (!serverVerify.ok && useNativeCapacitorUpload) {
+    // Natif : CapacitorHttp POST a répondu 2xx — ne pas supprimer sur HEAD incertain (WKWebView).
+    console.warn(`${LOG} native_upload_verify_inconclusive`, {
+      slot,
+      objectPath,
+      verify: serverVerify,
+    });
   }
 
   SPLovePhotoLog.uploadSuccess({

@@ -1,5 +1,6 @@
 import { HashRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
+import { LegalNoticeProvider } from "./contexts/LegalNoticeContext";
 import { AppLayout } from "./components/AppLayout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import Auth from "./pages/Auth";
@@ -38,6 +39,7 @@ import OAuthGoogleStart from "./pages/OAuthGoogleStart";
 import { OAUTH_GOOGLE_START_PATH } from "./lib/oauthGoogleStartUrl";
 import { PushNotificationsBridge } from "./components/PushNotificationsBridge";
 import { NativeShellVisibilityBridge } from "./components/NativeShellVisibilityBridge";
+import { LegalNoticeGate } from "./components/legal/LegalNoticeGate";
 import { SplashScreen } from "./components/SplashScreen";
 
 function AppRouteRedirectFallback() {
@@ -113,8 +115,10 @@ function App() {
   return (
     <HashRouter>
       <AuthProvider>
+        <LegalNoticeProvider>
         <NativeShellVisibilityBridge />
         <PushNotificationsBridge />
+        <LegalNoticeGate />
         <BootSplashGate>
         <PostOAuthSplashGate>
           <RecoveryRedirect />
@@ -163,6 +167,7 @@ function App() {
         </Routes>
         </PostOAuthSplashGate>
         </BootSplashGate>
+        </LegalNoticeProvider>
       </AuthProvider>
     </HashRouter>
   );

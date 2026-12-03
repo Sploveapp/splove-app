@@ -23,30 +23,39 @@ describe("readPushPayload", () => {
     expect(payload.proposalId).toBe("prop-1");
   });
 
-  it("maps play_sent kind and play type", () => {
+  it("keeps a ghost_ending notification and opens Move visibility", () => {
+    const payload = readPushPayload({
+      id: "3",
+      data: { kind: "ghost_ending", route: "/profile?focus=move-visibility" },
+    });
+    expect(payload.kind).toBe("ghost_ending");
+    expect(resolvePushRoute(payload)).toBe("/profile?focus=move-visibility");
+  });
+
+  it("maps play_sent kind without requiring play type in displayed data", () => {
     const payload = readPushPayload({
       id: "2",
-      data: { kind: "play_sent", playType: "training", actorId: "liker-1" },
+      data: { kind: "play_sent", actorId: "liker-1" },
     });
     expect(payload.kind).toBe("play_sent");
-    expect(payload.playType).toBe("training");
+    expect(payload.playType).toBeNull();
     expect(payload.profileId).toBe("liker-1");
   });
 });
 
 describe("resolvePushRoute", () => {
-  it("falls back to likes-you for play_sent", () => {
+  it("falls back to likes-you for play_sent with liker deep link", () => {
     expect(
       resolvePushRoute({
-        route: null,
+        route: "/likes-you",
         kind: "play_sent",
         conversationId: null,
         profileId: null,
-        actorId: null,
+        actorId: "liker-1",
         proposalId: null,
-        playType: null,
+        playType: "training",
       }),
-    ).toBe("/likes-you");
+    ).toBe("/likes-you?liker=liker-1&fromPlaySent=1");
   });
 
   it("opens chat for activity events", () => {
@@ -75,6 +84,44 @@ describe("resolvePushRoute", () => {
         playType: null,
       }),
     ).toBe("/mes-rencontres?tab=confirmed");
+  });
+
+  it("opens profile visibility for ghost_ending", () => {
+    expect(
+      resolvePushRoute({
+        route: "/profile?focus=move-visibility",
+        kind: "ghost_ending",
+        conversationId: null,
+        profileId: null,
+        actorId: null,
+        proposalId: null,
+        playType: null,
+      }),
+    ).toBe("/profile?focus=move-visibility");
+    expect(
+      resolvePushRoute({
+        route: null,
+        kind: "ghost_ending",
+        conversationId: null,
+        profileId: null,
+        actorId: null,
+        proposalId: null,
+        playType: null,
+      }),
+    ).toBe("/profile?focus=move-visibility");
+  });
+  it("opens second-chances for coup_franc", () => {
+    expect(
+      resolvePushRoute({
+        route: null,
+        kind: "coup_franc",
+        conversationId: null,
+        profileId: null,
+        actorId: null,
+        proposalId: null,
+        playType: null,
+      }),
+    ).toBe("/second-chances");
   });
 });
 

@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { signInWithGoogleOAuth, signInWithAppleOAuth, subscribeGoogleOAuthBrowserTimeout, SPLOVE_OAUTH_BROWSER_CLOSED_EVENT } from "../lib/capacitorOAuth";
 import { consumeAuthOAuthUserMessage } from "../lib/authOAuthUserMessage";
+import { consumeAccountDeletionAuthNotice } from "../lib/accountDeletionUserMessage";
+import { publicAssetUrl } from "../lib/publicAssetUrl";
 import { GOOGLE_OAUTH_USER_ERROR_MSG, APPLE_OAUTH_USER_ERROR_MSG } from "../lib/googleOAuthFlow";
 import { ensureProfileRowForAuthUserId } from "../lib/authProfileSync";
 import { showGoogleSignInOverlay, hideGoogleSignInOverlay, awaitGoogleSignInOverlayPaint } from "../lib/googleSignInOverlay";
@@ -22,7 +24,11 @@ import { stashPendingReferralCodeFromSearch } from "../services/referral.service
 import { clearOnboardingUiLocalCache } from "../lib/onboardingUiLocalCache";
 import { resolveBootRoute } from "../lib/bootRouteDecision";
 import { isPasswordRecoveryFlowActive } from "../lib/passwordRecoveryDeepLink";
+import { ProfileReadRetry } from "../components/AuthBootstrapError";
 import { SplashScreen } from "../components/SplashScreen";
+import { useKeyboardState } from "../hooks/useKeyboardState";
+import { ensureFormFieldVisibleInKeyboard } from "../lib/ensureFormFieldVisibleInKeyboard";
+
 function signupModeFromSearchParams(sp: URLSearchParams): boolean {
   return sp.get("signup") === "1" || sp.get("mode") === "signup";
 }
@@ -36,8 +42,66 @@ function emailFormDirectFromSearchParams(sp: URLSearchParams): boolean {
 const AUTH_SPORT_BG_IMAGE = `${import.meta.env.BASE_URL}welcome-sport-clean.png?v=2`.replace(/\/{2,}/g, "/");
 
 function AuthSportShell({ children }: { children: React.ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { keyboardOpen, keyboardHeight } = useKeyboardState({ hideOnDidHide: true });
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const liftForPassword = passwordFocused && keyboardOpen && keyboardHeight > 0;
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+
+    const isPasswordField = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement && target.id === "auth-password";
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (isPasswordField(event.target)) setPasswordFocused(true);
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!isPasswordField(event.target)) return;
+      const next = event.relatedTarget;
+      if (next instanceof Element && next.closest("[data-auth-password-toggle='true']")) {
+        return;
+      }
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && active.id === "auth-password") return;
+        if (active instanceof Element && active.closest("[data-auth-password-toggle='true']")) return;
+        setPasswordFocused(false);
+      });
+    };
+
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("focusout", onFocusOut);
+    return () => {
+      root.removeEventListener("focusin", onFocusIn);
+      root.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    if (!liftForPassword) {
+      container.scrollTop = 0;
+      return;
+    }
+
+    const field = container.querySelector<HTMLInputElement>("#auth-password");
+    if (!field) return;
+
+    const run = () => ensureFormFieldVisibleInKeyboard(container, field, keyboardHeight);
+    const frame = requestAnimationFrame(run);
+    const timer = window.setTimeout(run, 120);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [liftForPassword, keyboardHeight]);
+
   return (
     <div
+      ref={scrollRef}
       style={{
         position: "relative",
         minHeight: "100dvh",
@@ -50,12 +114,11 @@ function AuthSportShell({ children }: { children: React.ReactNode }) {
         backgroundSize: "cover",
         backgroundPosition: "center 38%",
         backgroundRepeat: "no-repeat",
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        padding: "20px 18px 36px",
+        overflowX: "hidden",
+        overflowY: liftForPassword ? "auto" : "hidden",
+        paddingBottom: liftForPassword ? keyboardHeight : undefined,
         fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif",
+        WebkitOverflowScrolling: "touch",
       }}
     >
       <div
@@ -69,71 +132,43 @@ function AuthSportShell({ children }: { children: React.ReactNode }) {
             "linear-gradient(to bottom, rgba(0,0,0,0.35), rgba(0,0,0,0.65), rgba(0,0,0,0.82))",
         }}
       />
-      <div style={{ position: "relative", zIndex: 2, width: "100%" }}>{children}</div>
+      <div
+        style={{
+          position: "relative",
+          zIndex: 2,
+          width: "100%",
+          minHeight: "100dvh",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          padding: "20px 18px 36px",
+          boxSizing: "border-box",
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 }
 
-function AuthBrandMark({
-  slogan,
-  subtitle,
-}: {
-  slogan: string;
-  subtitle: string;
-}) {
+function AuthBrandMark({ subtitle }: { subtitle: string }) {
   return (
     <div style={{ textAlign: "center", marginBottom: 28 }}>
-      <div
+      <img
+        src={publicAssetUrl("brand/splove-logo-lockup.png?v=2")}
+        alt="SPLove — Trouver l'amour par le sport"
+        width={600}
+        height={222}
+        fetchPriority="high"
+        decoding="sync"
+        draggable={false}
         style={{
-          position: "relative",
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          marginBottom: 20,
+          width: "min(100%, 340px)",
+          height: "auto",
+          display: "block",
+          margin: "0 auto 12px",
         }}
-      >
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            inset: -24,
-            borderRadius: "50%",
-            background:
-              "radial-gradient(circle, rgba(255, 30, 45, 0.42) 0%, rgba(255, 30, 45, 0.08) 48%, transparent 72%)",
-            filter: "blur(10px)",
-            pointerEvents: "none",
-          }}
-        />
-        <img
-          src="/logo.png"
-          alt="SPLove"
-          width={96}
-          height={96}
-          fetchPriority="high"
-          decoding="sync"
-          draggable={false}
-          style={{
-            position: "relative",
-            width: 96,
-            height: 96,
-            objectFit: "contain",
-            filter: "drop-shadow(0 8px 28px rgba(255, 30, 45, 0.35))",
-          }}
-        />
-      </div>
-      <h1
-        style={{
-          margin: "0 0 10px 0",
-          fontSize: "30px",
-          fontWeight: 800,
-          color: "rgba(255,255,255,0.98)",
-          lineHeight: 1.15,
-          letterSpacing: "-0.03em",
-          textShadow: "0 1px 14px rgba(0,0,0,0.45)",
-        }}
-      >
-        {slogan}
-      </h1>
+      />
       <p
         style={{
           margin: 0,
@@ -179,11 +214,15 @@ export default function Auth() {
   const { t, language } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { user, session, profile, isProfileComplete, isLoading, isAuthInitialized, isProfileLoading, profileBootstrapSettled } =
+  const { user, session, profile, isProfileComplete, isLoading, isAuthInitialized, isProfileLoading, profileBootstrapSettled, accountDeletionHold, profileReadFailed } =
     useAuth();
+  const [deletionNotice, setDeletionNotice] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const passwordSelectionRef = useRef<{ start: number; end: number } | null>(null);
+  const passwordToggleAtRef = useRef(0);
   const [isSignUp, setIsSignUp] = useState(() => signupModeFromSearchParams(searchParams));
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<"google" | "apple" | null>(null);
@@ -201,8 +240,21 @@ export default function Auth() {
     const pending = consumeAuthOAuthUserMessage();
     if (pending) {
       setMessage({ type: "error", text: pending });
+      return;
     }
-  }, []);
+    const notice = consumeAccountDeletionAuthNotice();
+    if (notice === "local_signout_failed") {
+      setDeletionNotice(t("delete_local_signout_failed"));
+      return;
+    }
+    if (notice === "storage_pending") {
+      setDeletionNotice(t("delete_success_storage_pending"));
+      return;
+    }
+    if (notice === "success") {
+      setDeletionNotice(t("delete_success_done"));
+    }
+  }, [t]);
 
   useEffect(() => {
     return subscribeGoogleOAuthBrowserTimeout(() => {
@@ -265,7 +317,12 @@ export default function Auth() {
       session,
       profile,
       isProfileComplete,
+      accountDeletionHold,
+      profileReadFailed,
     });
+    if (bootDecision.status === "retry") {
+      return <ProfileReadRetry />;
+    }
     if (bootDecision.status === "loading") {
       logOAuthLoaderDiag("AuthRedirect/Auth", "splash (boot loading)", {
         authLoading: isLoading,
@@ -290,6 +347,9 @@ export default function Auth() {
         onboardingCompleted: pr?.onboarding_completed ?? null,
       });
       return <Navigate to="/move" replace />;
+    }
+    if (bootDecision.status === "ready" && bootDecision.route === "/account-settings") {
+      return <Navigate to="/account-settings" replace />;
     }
     if (bootDecision.status === "ready" && bootDecision.route === "/onboarding") {
       console.log("AUTH_REDIRECT_ONBOARDING", {
@@ -400,6 +460,37 @@ export default function Auth() {
     }
   }
 
+  function rememberPasswordSelection() {
+    const input = passwordInputRef.current;
+    if (!input) return;
+    passwordSelectionRef.current = {
+      start: input.selectionStart ?? password.length,
+      end: input.selectionEnd ?? password.length,
+    };
+  }
+
+  function toggleShowPassword(event: React.SyntheticEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    const now = Date.now();
+    if (now - passwordToggleAtRef.current < 250) return;
+    passwordToggleAtRef.current = now;
+    rememberPasswordSelection();
+    setShowPassword((visible) => !visible);
+  }
+
+  useLayoutEffect(() => {
+    const input = passwordInputRef.current;
+    const selection = passwordSelectionRef.current;
+    if (!input || !selection) return;
+    input.focus({ preventScroll: true });
+    try {
+      input.setSelectionRange(selection.start, selection.end);
+    } catch {
+      /* iOS peut ignorer la sélection sur type=password */
+    }
+  }, [showPassword]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setMessage(null);
@@ -486,7 +577,23 @@ export default function Auth() {
           margin: "0 auto",
         }}
       >
-        <AuthBrandMark slogan={t("auth_hero_main_slogan")} subtitle={t("auth_hero_subtitle")} />
+        <AuthBrandMark subtitle={t("auth_hero_subtitle")} />
+        {deletionNotice ? (
+          <p
+            role="status"
+            style={{
+              margin: "0 0 16px 0",
+              textAlign: "center",
+              fontSize: "15px",
+              fontWeight: 600,
+              lineHeight: 1.45,
+              color: "rgba(255,255,255,0.95)",
+              textShadow: "0 1px 10px rgba(0,0,0,0.45)",
+            }}
+          >
+            {deletionNotice}
+          </p>
+        ) : null}
 
         <div
           className={authBootstrapping ? undefined : "spv-auth-cta-in"}
@@ -593,11 +700,15 @@ export default function Auth() {
                 <div style={{ position: "relative" }}>
                 <input
                   id="auth-password"
+                  ref={passwordInputRef}
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   autoComplete={isSignUp ? "new-password" : "current-password"}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   name="password"
                   aria-label={t("password")}
                   style={{
@@ -610,11 +721,15 @@ export default function Auth() {
                     color: "rgba(255, 255, 255, 0.95)",
                     fontSize: "16px",
                     outline: "none",
+                    WebkitUserSelect: "text",
+                    userSelect: "text",
                   }}
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
+                  data-auth-password-toggle="true"
+                  onPointerDown={toggleShowPassword}
+                  onClick={toggleShowPassword}
                   aria-label={showPassword ? t("hide_password") : t("show_password")}
                   style={{
                     position: "absolute",

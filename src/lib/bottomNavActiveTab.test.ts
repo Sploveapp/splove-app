@@ -45,9 +45,9 @@ describe("resolveBottomNavActiveTab", () => {
     expect(matchActiveMove("/chat/abc-123")).toBe(false);
   });
 
-  it("barre native visible sur Messages et conversations ouvertes", () => {
+  it("barre native visible sur Messages mais pas en conversation ouverte", () => {
     expect(isNativeBottomNavVisibleRoute("/messages")).toBe(true);
-    expect(isNativeBottomNavVisibleRoute("/chat/conv-1")).toBe(true);
+    expect(isNativeBottomNavVisibleRoute("/chat/conv-1")).toBe(false);
     expect(isNativeBottomNavVisibleRoute("/onboarding")).toBe(false);
     expect(isNativeBottomNavVisibleRoute("/auth")).toBe(false);
   });

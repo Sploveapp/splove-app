@@ -1,4 +1,9 @@
+import { CHAT_COMPOSER_WEB_BOTTOM_CLEARANCE } from "../constants/appBottomNavLayout";
+
 export type ChatPresenceStatusKind = "online" | "minutes" | "today" | "recent" | null;
+
+/** Clearance web uniquement — ne jamais cumuler avec l'inset natif SwiftUI. */
+export const CHAT_COMPOSER_BOTTOM_NAV_CLEARANCE = CHAT_COMPOSER_WEB_BOTTOM_CLEARANCE;
 
 /**
  * Statut de présence dérivé uniquement de `last_active_at` (pas de faux système).
@@ -13,13 +18,11 @@ export function resolveChatPresenceStatus(
   if (!Number.isFinite(t) || t > nowMs + 60_000) return { kind: null };
 
   const ageMs = nowMs - t;
-  // Présence récente (~20 min) — même seuil que Discover, mais avec `nowMs` injectable (tests).
   if (ageMs <= 20 * 60_000) {
     return { kind: "online" };
   }
 
   const minutesAgo = Math.max(1, Math.floor(ageMs / 60_000));
-  // Moins de 3 h → « Vu il y a X min »
   if (minutesAgo < 180) {
     return { kind: "minutes", minutesAgo };
   }
@@ -37,7 +40,6 @@ export function resolveChatPresenceStatus(
     return { kind: "today", timeLabel: `${hh}:${mm}` };
   }
 
-  // Activité connue mais plus ancienne — formulation neutre.
   return { kind: "recent" };
 }
 
@@ -58,19 +60,57 @@ export function formatChatPresenceLabel(
   return null;
 }
 
-/** Cible de navigation du bouton marque (jamais history.back). */
 export const CHAT_BACK_TO_MOVE_PATH = "/move" as const;
 
 export const CHAT_HEADER_SAFE_AREA_PADDING_TOP =
   "calc(env(safe-area-inset-top, 0px) + 8px)" as const;
 
-export const CHAT_COMPOSER_SAFE_AREA_PADDING_BOTTOM =
-  "calc(12px + env(safe-area-inset-bottom, 0px))" as const;
+export const CHAT_COMPOSER_INNER_PADDING_BOTTOM = "8px" as const;
 
-/** Padding bas du composer — clavier ouvert : nav masquée, composer collé au clavier (12px). */
-export function resolveChatComposerPaddingBottom(keyboardInsetPx: number): string {
-  if (keyboardInsetPx >= 50) {
-    return "12px";
-  }
-  return CHAT_COMPOSER_SAFE_AREA_PADDING_BOTTOM;
+/** Marge visuelle entre le dernier message et le composer (px). */
+export const CHAT_MESSAGES_SCROLL_SAFETY_MARGIN_PX = 12;
+
+export const CHAT_KEYBOARD_OPEN_THRESHOLD_PX = 50;
+
+export function isChatKeyboardOpenInset(keyboardInsetPx: number): boolean {
+  return keyboardInsetPx >= CHAT_KEYBOARD_OPEN_THRESHOLD_PX;
+}
+
+export type ChatConversationInsets = {
+  /** Réserve sous le shell pour bottom nav ou clavier (flex — une seule couche). */
+  shellPaddingBottomPx: number;
+  composerPaddingBottom: string;
+  /** Marge interne sous le fil (composer hors scroll en flex). */
+  messagesScrollPaddingBottomPx: number;
+};
+
+/**
+ * Layout conversation — pas de clearance bottom nav (barre absente sur `/chat/:id`).
+ * shellPaddingBottomPx = clavier uniquement ; safe area via composerPaddingBottom.
+ */
+export function resolveChatConversationInsets(input: {
+  keyboardOpen: boolean;
+  keyboardHeightPx: number;
+}): ChatConversationInsets {
+  const keyboardOpen = input.keyboardOpen;
+
+  return {
+    shellPaddingBottomPx: keyboardOpen ? Math.max(0, input.keyboardHeightPx) : 0,
+    composerPaddingBottom: keyboardOpen
+      ? CHAT_COMPOSER_INNER_PADDING_BOTTOM
+      : `max(${CHAT_COMPOSER_INNER_PADDING_BOTTOM}, env(safe-area-inset-bottom, 0px))`,
+    messagesScrollPaddingBottomPx: CHAT_MESSAGES_SCROLL_SAFETY_MARGIN_PX,
+  };
+}
+
+/** @deprecated Utiliser {@link resolveChatConversationInsets}. */
+export function resolveChatComposerBottomOffset(keyboardInsetPx: number): {
+  composerPaddingBottom: string;
+  conversationPaddingBottom: string;
+} {
+  const keyboardOpen = isChatKeyboardOpenInset(keyboardInsetPx);
+  return {
+    composerPaddingBottom: CHAT_COMPOSER_INNER_PADDING_BOTTOM,
+    conversationPaddingBottom: keyboardOpen ? `${keyboardInsetPx}px` : "0px",
+  };
 }

@@ -506,7 +506,7 @@ export function CreateMeetupModal({
           <select
             value={sharedSports.includes(sport) ? sport : "__other__"}
             onChange={(e) => setSport(e.target.value)}
-            className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+            className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
           >
             {sharedSports.map((s) => (
               <option key={s} value={s}>
@@ -520,7 +520,7 @@ export function CreateMeetupModal({
               value={sportOther}
               onChange={(e) => setSportOther(e.target.value)}
               placeholder={t("activity_modal_placeholder_sport_specify")}
-              className="mt-2 w-full rounded-2xl border border-app-border bg-white px-3 py-3 text-[15px] text-black outline-none placeholder:text-gray-400"
+              className="mt-2 w-full rounded-2xl border border-app-border bg-white px-3 py-3 text-base text-black outline-none placeholder:text-gray-400"
             />
           ) : null}
         </>
@@ -533,7 +533,7 @@ export function CreateMeetupModal({
           value={sportOther}
           onChange={(e) => setSportOther(e.target.value)}
           placeholder={t("activity_modal_placeholder_sport_free")}
-          className="w-full rounded-2xl border border-app-border bg-white px-3 py-3 text-[15px] text-black outline-none placeholder:text-gray-400"
+          className="w-full rounded-2xl border border-app-border bg-white px-3 py-3 text-base text-black outline-none placeholder:text-gray-400"
         />
       );
     }
@@ -654,7 +654,7 @@ export function CreateMeetupModal({
                       type="date"
                       value={dateLocal}
                       onChange={(e) => setDateLocal(e.target.value)}
-                      className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                      className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
                     />
                   </div>
                   <div>
@@ -665,7 +665,7 @@ export function CreateMeetupModal({
                       type="time"
                       value={timeLocal}
                       onChange={(e) => setTimeLocal(e.target.value)}
-                      className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                      className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
                     />
                   </div>
                 </div>
@@ -734,7 +734,7 @@ export function CreateMeetupModal({
                   value={place}
                   onChange={(e) => setPlace(e.target.value)}
                   placeholder={t("activity_modal_placeholder_place")}
-                  className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                  className="w-full rounded-2xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
                 />
               </div>
 
@@ -753,7 +753,7 @@ export function CreateMeetupModal({
                       setMessage(e.target.value);
                     }}
                     rows={5}
-                    className="w-full resize-none rounded-2xl border border-app-border bg-app-bg/40 px-3.5 py-3 text-[15px] leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                    className="w-full resize-none rounded-2xl border border-app-border bg-app-bg/40 px-3.5 py-3 text-base leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
                   />
                 ) : (
                   <>
@@ -792,7 +792,7 @@ export function CreateMeetupModal({
                         onChange={(e) => setNoteText(e.target.value)}
                         rows={2}
                         placeholder={t("activity_modal_placeholder_phrase")}
-                        className="mt-2 w-full resize-none rounded-2xl border border-app-border bg-app-card px-3 py-2.5 text-[15px] leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                        className="mt-2 w-full resize-none rounded-2xl border border-app-border bg-app-card px-3 py-2.5 text-base leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
                       />
                     ) : null}
                   </>

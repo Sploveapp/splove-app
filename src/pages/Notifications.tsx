@@ -16,9 +16,12 @@ import {
 import {
   isBellCenterNotificationRow,
   notificationDisplayTimestamp,
+  parseNotificationPayload,
   presentNotification,
   sortNotifications,
 } from "../lib/sploveNotifications";
+import { resolvePlaySentOpenPath } from "../lib/playSentNotificationOpen";
+import { resolveSplovePlayAccess } from "../lib/splovePlayAccess";
 import { useTranslation } from "../i18n/useTranslation";
 import { useAuth } from "../contexts/AuthContext";
 import { supabase } from "../lib/supabase";
@@ -185,12 +188,22 @@ export default function NotificationsPage() {
       await refreshInAppNotificationBadge(userId || undefined);
       dispatchInAppNotificationsRefresh();
     }
-    const route = presentation.route;
+    let route = presentation.route;
+    if (row.kind === "play_sent") {
+      const payload = parseNotificationPayload(row.payload);
+      const access = await resolveSplovePlayAccess(userId);
+      route = resolvePlaySentOpenPath({
+        canReadReceivedPlays: access.canReadReceivedPlays,
+        actorId: payload.actor_id,
+        actorName: payload.actor_name,
+      });
+    }
+    const navigationState = { returnTo: "/notifications" };
     if (route.includes("?")) {
       const [path, query] = route.split("?");
-      navigate({ pathname: path, search: `?${query}` });
+      navigate({ pathname: path, search: `?${query}` }, { state: navigationState });
     } else {
-      navigate(route);
+      navigate(route, { state: navigationState });
     }
   }
 

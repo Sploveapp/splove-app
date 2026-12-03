@@ -13,9 +13,26 @@ export function countOnboardingPersistedPhotoSlots(
   return count;
 }
 
+/** Compte toutes les photos galerie persistées (2 à 5). */
+export function countOnboardingGalleryPersistedSlots(savedUrls: readonly string[]): number {
+  const seen = new Set<string>();
+  let count = 0;
+  for (const url of savedUrls) {
+    const t = url.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    count += 1;
+  }
+  return count;
+}
+
 export function onboardingPhotosFullyPersisted(
   portraitSavedUrl: string,
   bodySavedUrl: string,
 ): boolean {
   return countOnboardingPersistedPhotoSlots(portraitSavedUrl, bodySavedUrl) === 2;
+}
+
+export function onboardingGalleryPhotosFullyPersisted(savedUrls: readonly string[]): boolean {
+  return countOnboardingGalleryPersistedSlots(savedUrls) >= 2;
 }

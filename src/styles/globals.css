@@ -45,15 +45,42 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
     @apply antialiased;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+    margin: 0;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
+
   body {
     @apply text-app-text antialiased;
-background-color: #0F0F14;
+    background-color: #0F0F14;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+    margin: 0;
+    overscroll-behavior-x: none;
   }
-  /* Le body applique une couleur de texte : les boutons sans `color` inline héritent
-     et peuvent rester foncés sur fond marque. Tous les CTA marque définissent TEXT_ON_BRAND. */
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+    margin: 0;
+  }
+
   button {
     font-family: inherit;
   }
@@ -121,14 +148,41 @@ background-color: #0F0F14;
   transition: background-color 9999s ease-out 0s;
 }
 
+/* Mot de passe oublié / réinitialisation — carte blanche, texte sombre (ResetPassword uniquement) */
+.splove-auth-light-card input:not(.splove-forgot-email-input),
+.splove-auth-light-card input:not(.splove-forgot-email-input):focus {
+  color: #0f172a;
+  -webkit-text-fill-color: #0f172a;
+  caret-color: #0f172a;
+  background-color: #ffffff;
+  opacity: 1;
+}
+.splove-auth-light-card input:not(.splove-forgot-email-input)::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+.splove-auth-light-card input:not(.splove-forgot-email-input):-webkit-autofill,
+.splove-auth-light-card input:not(.splove-forgot-email-input):-webkit-autofill:hover,
+.splove-auth-light-card input:not(.splove-forgot-email-input):-webkit-autofill:focus {
+  -webkit-text-fill-color: #0f172a;
+  caret-color: #0f172a;
+  box-shadow: 0 0 0 1000px #ffffff inset;
+  transition: background-color 9999s ease-out 0s;
+}
+
 /* Shell authentifié — barre d’onglets flottante glass (overlay translucide) */
 .splove-app-shell {
   position: relative;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .splove-app-shell__main {
@@ -139,28 +193,270 @@ background-color: #0F0F14;
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  /* Clearance = hauteur réelle barre (--splove-bottom-nav-height) : pilule + gap + safe area. */
+  /* Clearance = hauteur réelle barre (--splove-bottom-nav-height) : pilule + safe area. */
   padding-bottom: var(
     --splove-bottom-nav-height,
-    calc(44px + 10px + env(safe-area-inset-bottom, 0px))
+    calc(44px + env(safe-area-inset-bottom, 0px))
   );
 }
 
 .splove-app-shell__main--native-nav {
-  padding-bottom: var(
-    --splove-bottom-nav-height,
-    calc(var(--splove-native-bottom-nav-content-height, 0px) + env(safe-area-inset-bottom, 0px))
-  );
+  /* iOS : WebView déjà raccourcie par MainTabView VStack — aucun padding CSS dupliqué. */
+  padding-bottom: 0 !important;
+}
+
+/**
+ * Move/Discover — layout colonne : header + main (flex 1) + bottom nav (hauteur réelle).
+ * Web : barre in-flow (plus de position:fixed). iOS natif : WebView = cadre Swift mesuré.
+ */
+.splove-app-shell--move-layout {
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
+.splove-app-shell--move-layout.splove-app-shell--native-move {
+  height: var(--splove-webview-frame-height, 100%);
+  max-height: var(--splove-webview-frame-height, 100%);
+  min-height: 0;
+}
+
+html:has(.splove-app-shell--move-layout.splove-app-shell--native-move),
+html:has(.splove-app-shell--move-layout.splove-app-shell--native-move) body,
+html:has(.splove-app-shell--move-layout.splove-app-shell--native-move) #root {
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+}
+
+.splove-app-shell--move-layout.splove-app-shell--native-move [data-move-layout-root] {
+  flex: 1;
+  min-height: 0;
+}
+
+.splove-app-shell--move-layout > header {
+  flex-shrink: 0;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 6px) !important;
+  padding-bottom: 0.5rem !important;
+}
+
+.splove-app-shell--move-layout > header > div {
+  gap: 0.125rem;
+}
+
+.splove-app-shell__main--move-layout {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  overflow-y: hidden;
+  padding-bottom: 0 !important;
+}
+
+/**
+ * iPad / tablette — la fiche Move (photo, actions, infos) suit la largeur utile.
+ * iPhone exclu : largeur logique sous 768px, en portrait comme en paysage.
+ * La photo reste en contain : pas de déformation, pas de recadrage supplémentaire.
+ */
+@media (min-width: 768px) and (min-height: 768px) {
+  .splove-app-shell--move-layout > header > div,
+  .splove-move-column,
+  .splove-app-shell--move-layout [data-move-layout-root] > main {
+    max-width: min(52rem, calc(100% - 3rem));
+  }
+
+  /* La zone épouse la photo : les boutons restent dessus, l’image garde son ratio. */
+  .splove-app-shell--move-layout [data-move-photo-zone] {
+    align-self: center;
+    width: fit-content;
+    max-width: 100%;
+    height: auto;
+    max-height: 68%;
+    flex: 0 1 auto;
+    margin-inline: auto;
+  }
+
+  .splove-app-shell--move-layout [data-move-photo-zone] > img {
+    position: relative;
+    inset: auto;
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 68dvh;
+    object-fit: contain;
+    object-position: center top;
+  }
+
+  .splove-app-shell--move-layout [data-move-card-scroll] {
+    width: 100%;
+    max-width: min(52rem, 100%);
+  }
+}
+
+.splove-app-shell--move-layout .splove-app-shell__bottom-nav {
+  position: relative;
+  flex-shrink: 0;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: 50;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  /* Safe area basse uniquement — aucun espace supplémentaire sous la barre. */
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/** Conversation chat — scroll interne uniquement (pas de défilement horizontal). */
+.splove-app-shell__main--chat {
+  overflow: hidden;
+  touch-action: pan-y;
+  padding-bottom: 0 !important;
+  min-height: 0;
+}
+
+/** Onboarding — hauteur contrôlée, scroll interne au formulaire, footer fixe en bas. */
+.splove-app-shell__main--onboarding {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/** Shell conversation — header / fil / composer (3 zones, 100dvh via parent). */
+.splove-chat-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  overflow-x: hidden;
+  touch-action: pan-y;
+}
+
+.splove-chat-shell__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  overflow-x: hidden;
+}
+
+.splove-chat-messages-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+/** Composer — zone fixe sous le fil, au-dessus de la bottom nav (flex, pas absolute). */
+.splove-chat-composer-dock {
+  position: relative;
+  flex-shrink: 0;
+  z-index: 55;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 28rem;
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  touch-action: manipulation;
+  background: #0f0f14;
+}
+
+.splove-chat-composer-dock--keyboard-open {
+  z-index: 60;
+}
+
+@keyframes splove-meetup-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splove-meetup-badge-pop {
+  from {
+    opacity: 0.6;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.splove-meetup-card-enter {
+  animation: splove-meetup-enter 260ms ease-out both;
+}
+
+.splove-meetup-badge-enter {
+  animation: splove-meetup-badge-pop 240ms ease-out both;
 }
 
 .splove-app-shell__bottom-nav {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: env(safe-area-inset-bottom, 0px);
   z-index: 50;
   pointer-events: none;
   background: transparent;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+}
+
+/** Bottom nav web — clics limités à la pilule (pas de calque invisible). */
+.splove-bottom-nav {
+  pointer-events: none;
+  position: relative;
+  z-index: 1;
+}
+
+.splove-bottom-nav__surface {
+  pointer-events: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0;
+}
+
+.splove-bottom-nav__pill {
+  pointer-events: auto;
+  touch-action: manipulation;
+  box-sizing: border-box;
+  height: var(--splove-bottom-nav-pill-content-height, 44px);
+  min-height: var(--splove-bottom-nav-pill-content-height, 44px);
+  max-height: var(--splove-bottom-nav-pill-content-height, 44px);
+  padding: 4px 10px;
+  border-radius: 28px;
+}
+
+.splove-bottom-nav__item {
+  min-width: 0;
+  height: 100%;
+  padding: 2px 6px;
+  gap: 2px;
 }
 
 /** Host modale / sheet — barre native (var injectée) + safe area système. */
@@ -176,4 +472,24 @@ background-color: #0F0F14;
     100dvh - env(safe-area-inset-top, 0px) - var(--splove-native-bottom-nav-content-height, 0px) -
       env(safe-area-inset-bottom, 0px)
   );
+}
+
+/**
+ * iOS WKWebView — empêche le zoom auto au focus (seuil Safari / WKWebView : 16px).
+ * !important : prime sur utilitaires Tailwind (text-sm, text-[15px]) et styles inline < 16px.
+ * Exclut checkbox / radio / file / hidden (non concernés par le zoom iOS au focus).
+ */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+textarea,
+select,
+[contenteditable="true"] {
+  font-size: 16px !important;
+}
+
+/** Textes longs — pas d’élargissement du document. */
+.splove-app-shell,
+.splove-app-shell__main,
+.splove-chat-shell {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

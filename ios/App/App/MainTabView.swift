@@ -1,18 +1,9 @@
 import SwiftUI
 
-/// ZStack : WebView Capacitor (écrans React inchangés) + barre d’onglets native fixe.
+/// VStack : WebView Capacitor (hauteur réelle = écran − barre) + barre d’onglets native en dessous.
+/// La WebView ne s’étend jamais sous la barre — contrairement au ZStack + safeAreaInset (WKWebView ignore l’inset).
 struct MainTabView: View {
     @ObservedObject private var shellState = NativeShellState.shared
-
-    private var bottomInset: CGFloat {
-        guard shellState.showBottomNavigationBar else { return 0 }
-        // Même formule que la barre : pilule + gap (0 sur Move, 4 px ailleurs) + safe area.
-        // Slack CSS (--splove-bottom-nav-height ≈ 12px) = léger underlap glass type Android.
-        return BottomNavigationBar.layoutHeight(
-            safeAreaBottom: bottomSafeArea(),
-            selectedTab: shellState.selectedTab
-        )
-    }
 
     private var selectedTabBinding: Binding<SploveTab> {
         Binding(
@@ -22,31 +13,25 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            // Fond app sombre ; la zone sous la pilule reste transparente (pas de bandeau noir).
-            Color(red: 0.043, green: 0.043, blue: 0.059)
-                .ignoresSafeArea()
-
+        VStack(spacing: 0) {
             CapacitorHostView()
-                .ignoresSafeArea()
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: bottomInset)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if shellState.showBottomNavigationBar {
-                BottomNavigationBar(selectedTab: selectedTabBinding)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(true)
+                BottomNavigationBar(
+                    selectedTab: selectedTabBinding,
+                    unreadMessagesCount: shellState.unreadMessagesCount
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .background(
+            Color(red: 0.043, green: 0.043, blue: 0.059)
+                .ignoresSafeArea()
+        )
+        // Safe area basse gérée une seule fois dans BottomNavigationBar — pas de bande vide sous la barre.
+        .ignoresSafeArea(edges: .bottom)
         .animation(.easeOut(duration: 0.2), value: shellState.showBottomNavigationBar)
-    }
-
-    private func bottomSafeArea() -> CGFloat {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let inset = scene.windows.first?.safeAreaInsets.bottom
-        else { return 0 }
-        return max(inset, 0)
     }
 }
 

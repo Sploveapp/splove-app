@@ -375,7 +375,7 @@ export function MeetingConfirmationPanel({
               onChange={(e) => setLocationDraft(e.target.value)}
               placeholder={t("meetup_confirmation.place_placeholder")}
               rows={2}
-              className="w-full resize-y rounded-xl border border-white/28 bg-black/52 px-3 py-2.5 text-[14px] text-white outline-none placeholder:text-white/38 focus:ring-2 focus:ring-[#FF1E2D]/38"
+              className="w-full resize-y rounded-xl border border-white/28 bg-black/52 px-3 py-2.5 text-base text-white outline-none placeholder:text-white/38 focus:ring-2 focus:ring-[#FF1E2D]/38"
             />
           )}
           <div className="flex gap-2">

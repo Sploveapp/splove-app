@@ -14,7 +14,7 @@ export function ChatSessionErrorScreen({ message }: ChatSessionErrorScreenProps)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
-      <GlobalHeader />
+      <GlobalHeader debugSource="ChatSessionErrorScreen" />
       <div className="flex flex-1 flex-col p-6">
         <p className="text-sm text-red-600">{message}</p>
         <button

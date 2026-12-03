@@ -9,6 +9,7 @@ import {
   BTN_CLOSE,
 } from "../constants/copy";
 import { createReport } from "../services/reports.service";
+import { REPORT_SUBMIT_FAILED_MESSAGE } from "../services/reportSubmitError";
 import {
   APP_BORDER,
   APP_CARD,
@@ -44,19 +45,29 @@ export function ReportModal({
     if (!reason) return;
     setError(null);
     setLoading(true);
-    const { error: err } = await createReport({
-      reporterId,
-      reportedProfileId,
-      reason: reason as ReportReasonValue,
-      details: details.trim() || null,
-    });
-    setLoading(false);
-    if (err) {
-      setError(err.message);
-      return;
+    try {
+      const { error: err } = await createReport({
+        reporterId,
+        reportedProfileId,
+        reason: reason as ReportReasonValue,
+        details: details.trim() || null,
+      });
+      if (err) {
+        setError(err.message);
+        return;
+      }
+      setSubmitted(true);
+      onSubmitted?.();
+    } catch (e) {
+      console.error("[SPLove report]", {
+        kind: "profile",
+        reason: "unexpected",
+        name: e instanceof Error ? e.name : "unknown",
+      });
+      setError(REPORT_SUBMIT_FAILED_MESSAGE);
+    } finally {
+      setLoading(false);
     }
-    setSubmitted(true);
-    onSubmitted?.();
   }
 
   if (submitted) {

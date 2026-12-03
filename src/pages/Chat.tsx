@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Calendar, ChevronLeft } from "lucide-react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { dispatchActivityProposalsRefresh, INBOX_REFRESH_EVENT } from "../constants";
 import { CHAT_MESSAGES_TABLE, logSupabaseTableError, supabase } from "../lib/supabase";
@@ -7,10 +8,17 @@ import { insertBlock, isBlockedWith } from "../services/blocks.service";
 import { isIdentityVerified } from "../lib/profileVerification";
 import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import { IconSend } from "../components/ui/Icon";
-import { ProposalCard } from "../components/ProposalCard";
-import { ActivityResponseBubble } from "../components/chat/ActivityResponseBubble";
+import { ChatMeetupPinnedSection } from "../components/chat/ChatMeetupPinnedSection";
+import { ChatMeetupDetailSheet } from "../components/chat/ChatMeetupDetailSheet";
+import { ChatOutingFeedbackSheet } from "../components/chat/ChatOutingFeedbackSheet";
+import {
+  findOutingFeedbackEligibleProposal,
+  markOutingFeedbackAutoShown,
+  wasOutingFeedbackAutoShown,
+  type ActivityFeedbackSentiment,
+} from "../lib/chatOutingFeedback";
 import { ChatMessageMeta } from "../components/chat/ChatMessageMeta";
-import { ActivityProposalBubble } from "../components/chat/ActivityProposalBubble";
+import { CoupFrancBadge } from "../components/coupFranc/CoupFrancBadge";
 import { ChatConfirmedActivityCard } from "../components/chat/ChatConfirmedActivityCard";
 import { MeetingConfirmationPanel } from "../components/MeetingConfirmationPanel";
 import { ProposalComposerModal } from "../components/ProposalComposerModal";
@@ -18,6 +26,13 @@ import { ChatEmojiPicker } from "../components/ChatEmojiPicker";
 import { ChatPostMatchPanel } from "../components/ChatPostMatchPanel";
 import type { ActivityPayload } from "../lib/chatActivity";
 import { toSupabaseScheduledAtIso } from "../lib/activitySchedule";
+import {
+  activityProposalDbErrorCode,
+  formatActivitySlotLabel,
+  isActivityProposalResponseWindowOpen,
+  isOpenPreciseActivityProposal,
+  isPreciseActivitySlot,
+} from "../lib/activityProposalResponseWindow";
 import {
   computeProposalSchedule,
   getMatchOpenedAt,
@@ -34,16 +49,17 @@ import {
   normalizeActivityProposalStatus,
 } from "../lib/messages/activityProposal";
 import { logActivityFlowState } from "../lib/activityFlowDevLog";
-import { buildActivityProposalRowForRender } from "../lib/messages/activityMessageParser";
 import {
-  acceptConversationProposal,
-  cancelConversationProposal,
   createConversationProposal,
-  declineConversationProposal,
   getLatestProposalForConversation,
   listConversationProposals,
 } from "../services/activityProposals.service";
-import { createCounterProposal } from "../lib/messages/activityProposalMutations";
+import {
+  acceptActivityProposal,
+  cancelActivityProposal,
+  createCounterProposal,
+  declineActivityProposal,
+} from "../lib/messages/activityProposalMutations";
 import {
   assertProposalActionAllowed,
   buildProposalRulesContext,
@@ -59,7 +75,6 @@ import {
   SPLOVE_PLAY_META,
   type SplovePlayIntentPresentation,
 } from "../lib/splovePlay";
-import { ReceivedPlayIntentCard } from "../components/ReceivedPlayIntentCard";
 
 function userFacingError(
   t: (key: string, vars?: Record<string, string | number>) => string,
@@ -68,6 +83,8 @@ function userFacingError(
   if (message === SAFETY_CONTENT_REFUSAL) return t("safety_content_refusal");
 
   const low = message.toLowerCase();
+  const dbCode = activityProposalDbErrorCode(message);
+  if (dbCode) return t(dbCode);
 
   if (
     low.includes("23505") ||
@@ -94,6 +111,7 @@ function userFacingError(
   return message;
 }
 import {
+  buildChatTextSendGateSnapshot,
   canUserSendActivityProposal,
   explainCanSendFreeMessage,
   hasConversationStarted,
@@ -101,23 +119,27 @@ import {
 } from "../lib/chatFirstMessagePolicy";
 import { ReportModal } from "../components/ReportModal";
 import { VerifiedBadge } from "../components/VerifiedBadge";
-import { ChatSessionErrorScreen } from "../components/chat/ChatSessionErrorScreen";
 import { messageContainsDisallowedContent } from "../lib/chatMessagePolicy";
 import { moderateChatComposerText } from "../lib/chatComposerModeration";
 import {
-  CHAT_BACK_TO_MOVE_PATH,
   CHAT_HEADER_SAFE_AREA_PADDING_TOP,
   formatChatPresenceLabel,
-  resolveChatComposerPaddingBottom,
+  resolveChatConversationInsets,
 } from "../lib/chatPresenceStatus";
-import { useVisualViewportKeyboardInset } from "../hooks/useVisualViewportKeyboardInset";
+import { navigateBackToMessagesList } from "../lib/chatConversationRoute";
+import { ChatSessionErrorScreen } from "../components/chat/ChatSessionErrorScreen";
 import {
-  isChatKeyboardOpenInset,
+  isChatScrollNearBottom,
+  scheduleChatScrollToBottomAfterLayout,
+} from "../lib/chatMessagesScroll";
+import { useChatKeyboardState } from "../hooks/useChatKeyboardState";
+import { markConversationMessageNotificationsRead } from "../services/inAppNotifications.service";
+import {
   setChatConversationKeyboardOpen,
 } from "../lib/chatConversationKeyboardShell";
 import { CHAT_BUBBLE_COLOR_ORDER, getChatBubbleColorDef } from "../constants/chatBubbleColors";
-import sploveMark from "../assets/welcome/splove-mark.png";
 import { usePremium } from "../hooks/usePremium";
+import { useSplovePlayAccess } from "../hooks/useSplovePlayAccess";
 import {
   getSplovePlusState,
   hasAutoRelanceBeenSent,
@@ -134,10 +156,14 @@ import {
   parseMeetupConfirmationFromRow,
   tryParseMeetupFromMessageBody,
 } from "../lib/meetupConfirmation";
+import {
+  finalizeMeetupEngagementPayload,
+  stampCleanCancelFromCard,
+  stampModifyFlow,
+} from "../lib/meetupEngagement";
+import { saveMeetupConfirmation } from "../services/meetupConfirmation.service";
 import { useProfilePhotoSignedUrl } from "../hooks/useProfilePhotoSignedUrl";
 const CHAT_WINDOW_HOURS_MS = 48 * 60 * 60 * 1000;
-/** 1 h après le créneau pour proposer un retour discret (anti-prompt agressif). */
-const ACTIVITY_FEEDBACK_DELAY_MS = 60 * 60 * 1000;
 const TYPING_PULSE_DEBOUNCE_MS = 450;
 const TYPING_IDLE_STOP_MS = 2500;
 const TYPING_PARTNER_VISIBLE_MS = 3500;
@@ -146,7 +172,7 @@ const TYPING_SENTINEL_ISO = "1970-01-01T00:00:00.000Z";
 const CHAT_ACCENT_OPTIONS = CHAT_BUBBLE_COLOR_ORDER;
 const CHAT_DEFAULT_ACCENT: MessageBubbleTheme = "violet";
 
-export type ActivityFeedbackSentiment = "positive" | "neutral" | "negative";
+export type { ActivityFeedbackSentiment };
 
 const CHAT_QUICK_SUGGESTION_KEYS = ["chat_quick_1", "chat_quick_2", "chat_quick_3"] as const;
 
@@ -176,6 +202,7 @@ type ProposalRow = {
   created_at: string;
   updated_at: string;
   status?: ProposalStatus | string | null;
+  scheduled_at?: string | null;
   expires_at?: string | null;
   responded_by?: string | null;
   responded_at?: string | null;
@@ -198,9 +225,12 @@ type TextMessageRow = {
   payload?: unknown;
 };
 
-type ChatTimelineItem =
-  | { kind: "message"; sortKey: string; createdMs: number; message: TextMessageRow }
-  | { kind: "proposal"; sortKey: string; createdMs: number; proposal: ProposalRow };
+type ChatTimelineItem = {
+  kind: "message";
+  sortKey: string;
+  createdMs: number;
+  message: TextMessageRow;
+};
 
 type ProposalMutationAction = "accept" | "decline" | "cancel" | "counter";
 
@@ -387,16 +417,19 @@ export default function Chat() {
   const [partnerName, setPartnerName] = useState<string | null>(navState?.partnerFirstName?.trim() || null);
   const [partnerPhoto, setPartnerPhoto] = useState<string | null>(navState?.partnerMainPhotoUrl?.trim() || null);
   const partnerPhotoDisplay = useProfilePhotoSignedUrl(partnerPhoto);
-  const keyboardInsetPx = useVisualViewportKeyboardInset();
+  const { keyboardOpen, keyboardHeight } = useChatKeyboardState();
 
   useEffect(() => {
-    setChatConversationKeyboardOpen(isChatKeyboardOpenInset(keyboardInsetPx));
+    setChatConversationKeyboardOpen(keyboardOpen);
     return () => setChatConversationKeyboardOpen(false);
-  }, [keyboardInsetPx]);
+  }, [keyboardOpen]);
   const [proposals, setProposals] = useState<ProposalRow[]>([]);
-  const [latestProposalTop, setLatestProposalTop] = useState<ProposalRow | null>(null);
+  const [, setLatestProposalTop] = useState<ProposalRow | null>(null);
   const [windowExpiresAt, setWindowExpiresAt] = useState<number | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [meetupSheetOpen, setMeetupSheetOpen] = useState(false);
+  const [meetupSheetBusy, setMeetupSheetBusy] = useState(false);
+  const [outingFeedbackSheetOpen, setOutingFeedbackSheetOpen] = useState(false);
   const [proposalDetail, setProposalDetail] = useState<ProposalRow | null>(null);
   /** Id message proposition concerné, ou `__create__` pendant création / contre-proposition. */
   const [proposalActionInFlightId, setProposalActionInFlightId] = useState<string | null>(null);
@@ -432,7 +465,41 @@ export default function Chat() {
   const [chatOptionsOpen, setChatOptionsOpen] = useState(false);
   const [chatStyleOpen, setChatStyleOpen] = useState(false);
   const chatMessageInputRef = useRef<HTMLTextAreaElement>(null);
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatMainRef = useRef<HTMLElement>(null);
+  const composerDockRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const initialOpenScrollDoneRef = useRef(false);
+  const initialScrollConversationRef = useRef<string | null>(null);
+  const prevTimelineLengthRef = useRef(0);
+  const scrollLayoutCleanupRef = useRef<(() => void) | null>(null);
+  /** Évite qu'un reload/realtime stale ne réaffiche une proposition annulée/refusée. */
+  const proposalTerminalOverrideRef = useRef<{ id: string; row: ProposalRow } | null>(null);
+  const [composerDockHeightPx, setComposerDockHeightPx] = useState(0);
   const openedActivityFromNavRef = useRef(false);
+
+  function applyProposalTerminalOverride(rows: ProposalRow[]): ProposalRow[] {
+    const override = proposalTerminalOverrideRef.current;
+    if (!override) return rows;
+    return rows.map((p) => (p.id === override.id ? { ...p, ...override.row } : p));
+  }
+
+  function applyProposalTerminalOverrideToRow(row: ProposalRow | null): ProposalRow | null {
+    const override = proposalTerminalOverrideRef.current;
+    if (!row || !override || row.id !== override.id) return row;
+    return { ...row, ...override.row };
+  }
+
+  function clearProposalTerminalOverrideIfSynced(rows: ProposalRow[]): void {
+    const override = proposalTerminalOverrideRef.current;
+    if (!override) return;
+    const server = rows.find((p) => p.id === override.id);
+    if (server && !isPendingProposalStatus(server.status)) {
+      proposalTerminalOverrideRef.current = null;
+    }
+  }
+
   useEffect(() => {
     openedActivityFromNavRef.current = false;
   }, [conversationId]);
@@ -462,6 +529,7 @@ export default function Chat() {
     null,
   );
   const { hasPlus } = usePremium(user?.id ?? null);
+  const playAccess = useSplovePlayAccess();
 
   useEffect(() => {
     if (!user?.id || !partnerUserId) {
@@ -481,6 +549,10 @@ export default function Chat() {
       }
       const meta = SPLOVE_PLAY_META[play];
       if (row.inbound) {
+        if (!playAccess.canReadReceivedPlays) {
+          setConversationPlay(null);
+          return;
+        }
         const name = partnerName?.trim() || t("unnamed_profile");
         setConversationPlay(formatReceivedPlayPresentation(t, play, name));
         return;
@@ -497,7 +569,7 @@ export default function Chat() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, partnerUserId, partnerName, t]);
+  }, [user?.id, partnerUserId, partnerName, t, playAccess.canReadReceivedPlays]);
 
   useEffect(() => {
     if (!modalOpen) setSuggestionModalExtras(null);
@@ -617,7 +689,10 @@ export default function Chat() {
     console.log("[Chat] reloadProposals: start", { conversationId: cid });
     const rows = await listConversationProposals(cid);
     const latest = await getLatestProposalForConversation(cid);
-    const deduped = dedupeActivePendingProposalsForChat(rows as ProposalRow[]);
+    const deduped = applyProposalTerminalOverride(
+      dedupeActivePendingProposalsForChat(rows as ProposalRow[]),
+    );
+    clearProposalTerminalOverrideIfSynced(deduped);
     console.log("[Chat] reloadProposals: response", {
       conversationId: cid,
       rowCount: rows.length,
@@ -625,7 +700,7 @@ export default function Chat() {
       proposalIds: deduped.map((r) => r.id),
     });
     setProposals(deduped);
-    setLatestProposalTop(latest as ProposalRow | null);
+    setLatestProposalTop(applyProposalTerminalOverrideToRow(latest as ProposalRow | null));
     if (user?.id && deduped.length > 0) {
       const ids = deduped.map((r) => r.id);
       const { data: od, error: oe } = await supabase
@@ -679,6 +754,7 @@ export default function Chat() {
         if (rpcErr) {
           console.warn("[Chat] mark_conversation_messages_read", rpcErr);
         }
+        await markConversationMessageNotificationsRead(user.id, cid);
         window.dispatchEvent(new CustomEvent(INBOX_REFRESH_EVENT));
       }
       return null;
@@ -917,14 +993,30 @@ export default function Chat() {
     };
   }, [authLoading, conversationId, user?.id, navState?.matchedByUserId, reloadProposals, reloadChatMessages, t]);
 
-  const scrollToProposalCard = useCallback((proposalId: string) => {
-    requestAnimationFrame(() => {
-      document.getElementById(`splove-proposal-${proposalId}`)?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-      });
-    });
+  const cancelPendingScrollLayout = useCallback(() => {
+    scrollLayoutCleanupRef.current?.();
+    scrollLayoutCleanupRef.current = null;
   }, []);
+
+  const requestScrollToBottom = useCallback(
+    (options: { force?: boolean; behavior?: ScrollBehavior } = {}) => {
+      const { force = false, behavior = "auto" } = options;
+      if (!force && !stickToBottomRef.current) return;
+      const scrollEl = messagesScrollRef.current;
+      if (!scrollEl) return;
+      cancelPendingScrollLayout();
+      const extraObserved = [chatMainRef.current, composerDockRef.current].filter(
+        (el): el is HTMLElement => el != null,
+      );
+      scrollLayoutCleanupRef.current = scheduleChatScrollToBottomAfterLayout(scrollEl, {
+        behavior,
+        extraObserved,
+      });
+    },
+    [cancelPendingScrollLayout],
+  );
+
+  useEffect(() => () => cancelPendingScrollLayout(), [cancelPendingScrollLayout]);
 
   useEffect(() => {
     console.log("[Chat] proposals state snapshot", {
@@ -1122,10 +1214,25 @@ export default function Chat() {
       ),
     [proposals],
   );
-  const hasPendingProposal = sortedProposalsDesc.some((p) => isPendingProposalStatus(p.status));
-  const pendingProposal = useMemo(
-    () => sortedProposalsDesc.find((p) => isPendingProposalStatus(p.status)) ?? null,
-    [sortedProposalsDesc],
+  const openPrecisePending = useMemo(
+    () => sortedProposalsDesc.find((p) => isOpenPreciseActivityProposal(p, nowTick)) ?? null,
+    [sortedProposalsDesc, nowTick],
+  );
+  const hasPendingProposal = openPrecisePending != null;
+  const pendingProposal = openPrecisePending;
+  const expiredOrDeclinedPrecise = useMemo(
+    () =>
+      sortedProposalsDesc.find((p) => {
+        if (!isPreciseActivitySlot(p)) return false;
+        const st = normalizeProposalStatus(p);
+        if (st === "accepted" || st === "cancelled") return false;
+        if (st === "declined" || st === "expired") return true;
+        return (
+          (st === "pending" || st === "proposed") &&
+          !isActivityProposalResponseWindowOpen(p.created_at, nowTick)
+        );
+      }) ?? null,
+    [sortedProposalsDesc, nowTick],
   );
   const hasAcceptedProposal = useMemo(
     () => sortedProposalsDesc.some((p) => normalizeProposalStatus(p) === "accepted"),
@@ -1173,7 +1280,13 @@ export default function Chat() {
 
   const modifyMeetupOpen = Boolean(effectiveMeetupPayload?.engagement?.modify_flow_open);
 
-  const latestProposal = latestProposalTop ?? sortedProposalsDesc[0] ?? null;
+  /** Créneau affiché dans la carte épinglée (hors fil messages). */
+  const slotCardProposal = useMemo(() => {
+    if (pairBlocked) return null;
+    return openPrecisePending ?? acceptedProposalForRl ?? expiredOrDeclinedPrecise ?? null;
+  }, [pairBlocked, openPrecisePending, acceptedProposalForRl, expiredOrDeclinedPrecise]);
+
+  const hasMeetupSlot = Boolean(slotCardProposal?.id);
   const productState = getProductState({ hasProposal: hasPendingProposal });
 
   useEffect(() => {
@@ -1336,52 +1449,24 @@ export default function Chat() {
     return Date.now() - createdMs >= 2 * 60 * 60 * 1000;
   }, [pendingProposal]);
 
-  /** Proposition la plus récente éligible au retour (créneau passé + délai), sans re-demander si déjà répondu. */
-  const feedbackEligibleProposal = useMemo(() => {
-    if (pairBlocked || proposals.length === 0) return null;
-    const now = nowTick;
-    const sorted = [...proposals].sort(
-      (a, b) =>
-        new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime()
+  /** Retour post-sortie : créneau accepté + heure passée, sans réponse enregistrée. */
+  const outingFeedbackEligibleProposal = useMemo(() => {
+    if (pairBlocked) return null;
+    return findOutingFeedbackEligibleProposal(
+      proposals,
+      myActivityOutcomes,
+      nowTick,
+      effectiveMeetupPayload,
+      acceptedProposalForRl,
     );
-    for (const p of sorted) {
-      if (myActivityOutcomes[p.id]) continue;
-      const st = normalizeProposalStatus(p);
-      if (
-        st === "declined" ||
-        st === "expired" ||
-        st === "reschedule_requested" ||
-        st === "replaced" ||
-        st === "countered" ||
-        st === "cancelled"
-      )
-        continue;
-      const sched = p.created_at ? new Date(p.created_at).getTime() + CHAT_WINDOW_HOURS_MS : 0;
-      if (sched <= 0 || now < sched + ACTIVITY_FEEDBACK_DELAY_MS) continue;
-      return p;
-    }
-    return null;
-  }, [proposals, myActivityOutcomes, nowTick, pairBlocked]);
-
-  const proposalsById = useMemo(() => {
-    const m = new Map<string, ProposalRow>();
-    for (const p of proposals) m.set(p.id, p);
-    if (proposalMutation) {
-      const cur = m.get(proposalMutation.proposalId);
-      if (!cur) m.set(proposalMutation.proposalId, proposalMutation.snapshot);
-    }
-    return m;
-  }, [proposals, proposalMutation]);
-
-  const headerProposal = useMemo((): ProposalRow | null => {
-    if (latestProposal?.id && isPendingProposalStatus(latestProposal.status)) {
-      return proposalsById.get(latestProposal.id) ?? latestProposal;
-    }
-    if (proposalMutation && isPendingProposalStatus(proposalMutation.snapshot.status)) {
-      return proposalsById.get(proposalMutation.proposalId) ?? proposalMutation.snapshot;
-    }
-    return null;
-  }, [latestProposal, proposalMutation, proposalsById]);
+  }, [
+    pairBlocked,
+    proposals,
+    myActivityOutcomes,
+    nowTick,
+    effectiveMeetupPayload,
+    acceptedProposalForRl,
+  ]);
 
   const compactConfirmedDetailLine = useMemo(() => {
     if (!meetupConfirmed || !acceptedProposalForRl) return null;
@@ -1409,80 +1494,123 @@ export default function Chat() {
   const proposalActionBusy = proposalActionInFlightId !== null;
 
   const chatTimeline = useMemo((): ChatTimelineItem[] => {
-    const cid = conversationId ?? "";
-    const latestProposalId = sortedProposalsDesc[0]?.id ?? null;
-    const canonicalActiveId = pendingProposal?.id ?? null;
-    /** Header `ProposalCard` + une seule bulle par `proposal.id` dans le fil. */
-    const bubbleIdsRendered = new Set<string>();
-    if (latestProposal?.id) bubbleIdsRendered.add(latestProposal.id);
-
-    const linkedIds = new Set<string>();
-    const fromMessages: ChatTimelineItem[] = chatMessages.map((msg) => {
-      const createdMs = parseCreatedMs(msg.created_at);
-      const sortKey = `m:${msg.id}`;
-      const mt = msg.message_type ?? "text";
-      if (mt === "activity_proposal" && msg.activity_proposal_id) {
-        linkedIds.add(msg.activity_proposal_id);
-        const fromDb = proposalsById.get(msg.activity_proposal_id);
-        const proposal = buildActivityProposalRowForRender(msg, cid, fromDb) as ProposalRow | null;
-        if (!proposal) {
-          return { kind: "message" as const, sortKey, createdMs, message: msg };
-        }
-        if (bubbleIdsRendered.has(proposal.id)) {
-          return { kind: "message" as const, sortKey, createdMs, message: msg };
-        }
-        if (hasAcceptedProposal && !isPendingProposalStatus(proposal.status)) {
-          return { kind: "message" as const, sortKey, createdMs, message: msg };
-        }
-        const isActiveSlot = isPendingProposalStatus(proposal.status);
-        const staleExtraActive =
-          canonicalActiveId != null && isActiveSlot && proposal.id !== canonicalActiveId;
-        if (staleExtraActive) {
-          return { kind: "message" as const, sortKey, createdMs, message: msg };
-        }
-        bubbleIdsRendered.add(proposal.id);
-        return { kind: "proposal" as const, sortKey, createdMs, proposal };
-      }
-      return { kind: "message" as const, sortKey, createdMs, message: msg };
-    });
-    const orphanProposals: ChatTimelineItem[] = proposals
-      .filter((p) => {
-        if (hasAcceptedProposal && !isPendingProposalStatus(p.status ?? "")) return false;
-        if (bubbleIdsRendered.has(p.id)) return false;
-        if (linkedIds.has(p.id)) return false;
-        if (latestProposalId && p.id !== latestProposalId) return false;
-        if (
-          canonicalActiveId &&
-          isPendingProposalStatus(p.status ?? "") &&
-          p.id !== canonicalActiveId
-        ) {
-          return false;
-        }
+    return chatMessages
+      .filter((msg) => {
+        const mt = msg.message_type ?? "text";
+        if (mt === "activity_proposal") return false;
+        if (mt === "activity_proposal_response") return false;
         return true;
       })
-      .map((p) => ({
-        kind: "proposal" as const,
-        sortKey: `p:${p.id}`,
-        createdMs: parseCreatedMs(p.created_at),
-        proposal: p,
-      }));
-    const items = [...fromMessages, ...orphanProposals];
-    items.sort((a, b) => {
-      if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
-      if (a.kind !== b.kind) return a.kind === "message" ? -1 : 1;
-      return a.sortKey.localeCompare(b.sortKey);
-    });
-    return items;
+      .map((msg) => ({
+        kind: "message" as const,
+        sortKey: `m:${msg.id}`,
+        createdMs: parseCreatedMs(msg.created_at),
+        message: msg,
+      }))
+      .sort((a, b) => {
+        if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
+        return a.sortKey.localeCompare(b.sortKey);
+      });
+  }, [chatMessages]);
+
+  useEffect(() => {
+    const el = composerDockRef.current;
+    if (!el) return;
+    const sync = () => {
+      const rect = el.getBoundingClientRect();
+      setComposerDockHeightPx(Math.max(0, Math.round(rect.height)));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [
-    chatMessages,
-    proposals,
-    proposalsById,
-    conversationId,
-    sortedProposalsDesc,
+    pairBlocked,
+    messagePolicyError,
+    canSendActivity,
+    isPostMatchNoActivity,
+    isActivityPending,
     pendingProposal?.id,
-    latestProposal,
-    hasAcceptedProposal,
   ]);
+
+  useEffect(() => {
+    if (loading) return;
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      stickToBottomRef.current = isChatScrollNearBottom(el);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [loading, conversationId]);
+
+  /** Ouverture / réouverture : scroll bas après chargement + rendu (cartes, composer, images). */
+  useEffect(() => {
+    if (loading || !conversationId) return;
+
+    if (initialScrollConversationRef.current !== conversationId) {
+      initialScrollConversationRef.current = conversationId;
+      initialOpenScrollDoneRef.current = false;
+      prevTimelineLengthRef.current = 0;
+      stickToBottomRef.current = true;
+    }
+
+    if (initialOpenScrollDoneRef.current) return;
+
+    requestScrollToBottom({ force: true, behavior: "auto" });
+
+    const finalizeTimer = window.setTimeout(() => {
+      if (initialScrollConversationRef.current !== conversationId) return;
+      initialOpenScrollDoneRef.current = true;
+      prevTimelineLengthRef.current = chatTimeline.length;
+    }, 480);
+
+    return () => window.clearTimeout(finalizeTimer);
+  }, [
+    loading,
+    conversationId,
+    chatTimeline.length,
+    slotCardProposal?.id,
+    composerDockHeightPx,
+    requestScrollToBottom,
+  ]);
+
+  /** Nouveau message entrant : scroll seulement si l'utilisateur est déjà proche du bas. */
+  useEffect(() => {
+    if (loading || !initialOpenScrollDoneRef.current) return;
+    const len = chatTimeline.length;
+    if (len <= prevTimelineLengthRef.current) {
+      prevTimelineLengthRef.current = len;
+      return;
+    }
+    prevTimelineLengthRef.current = len;
+    requestScrollToBottom({ behavior: "auto" });
+  }, [chatTimeline.length, loading, requestScrollToBottom]);
+
+  /** Clavier / composer : réajuster seulement si l'utilisateur reste en bas. */
+  useEffect(() => {
+    if (loading || !initialOpenScrollDoneRef.current) return;
+    requestScrollToBottom({ behavior: "auto" });
+  }, [composerDockHeightPx, keyboardOpen, keyboardHeight, loading, requestScrollToBottom]);
+
+  const chatConversationInsets = useMemo(
+    () =>
+      resolveChatConversationInsets({
+        keyboardOpen,
+        keyboardHeightPx: keyboardHeight,
+      }),
+    [keyboardOpen, keyboardHeight],
+  );
+
+  const lastChatMessageIsProposalResponse = useMemo(() => {
+    if (chatMessages.length === 0) return false;
+    const last = chatMessages[chatMessages.length - 1];
+    return (last?.message_type ?? "text") === "activity_proposal_response";
+  }, [chatMessages]);
+
+  const showProposalOutcomeNotice = Boolean(
+    proposalOutcomeNotice && !hasAcceptedProposal && !lastChatMessageIsProposalResponse,
+  );
 
   /** Dernier message sortant (accusé de lecture sur celui-ci uniquement). */
   const lastOwnOutgoingMessage = useMemo(() => {
@@ -1499,8 +1627,38 @@ export default function Chat() {
     return null;
   }, [chatMessages, user?.id, hasAcceptedProposal]);
 
+  function resolveTextSendGate() {
+    if (!user?.id || !partnerUserId) {
+      return buildChatTextSendGateSnapshot({
+        myUserId: user?.id,
+        partnerUserId,
+        chatMessages,
+        matchInitiatorUserId,
+      });
+    }
+    if (!pairChatMeta) {
+      return buildChatTextSendGateSnapshot({
+        myUserId: user.id,
+        partnerUserId,
+        chatMessages,
+        matchInitiatorUserId,
+      });
+    }
+    return buildChatTextSendGateSnapshot({
+      myUserId: user.id,
+      partnerUserId,
+      chatMessages,
+      matchInitiatorUserId,
+      myGender: pairChatMeta.myGender,
+      myIntent: pairChatMeta.myIntent,
+      partnerGender: pairChatMeta.partnerGender,
+      partnerIntent: pairChatMeta.partnerIntent,
+    });
+  }
+
   function blockFirstMessagePolicy(): boolean {
-    if (canSendFreeMessage) return false;
+    const gate = resolveTextSendGate();
+    if (gate.canSend) return false;
     const msg = firstMessagePolicyHint ?? t("chat_first_message_policy_generic");
     setPolicyToast(msg);
     return true;
@@ -1510,6 +1668,101 @@ export default function Chat() {
     if (canSendActivity) return false;
     setMessagePolicyError(firstMessagePolicyHint ?? t("chat_first_message_policy_generic"));
     return true;
+  }
+
+  function handleViewSummary() {
+    if (outingFeedbackEligibleProposal) {
+      setOutingFeedbackSheetOpen(true);
+      return;
+    }
+    setMeetupSheetOpen(true);
+  }
+
+  useEffect(() => {
+    if (!conversationId || !outingFeedbackEligibleProposal?.id || pairBlocked || loading) return;
+    if (wasOutingFeedbackAutoShown(conversationId, outingFeedbackEligibleProposal.id)) return;
+    markOutingFeedbackAutoShown(conversationId, outingFeedbackEligibleProposal.id);
+    setOutingFeedbackSheetOpen(true);
+  }, [conversationId, outingFeedbackEligibleProposal?.id, pairBlocked, loading]);
+
+  function openModifySlotFlow(proposal: ProposalRow) {
+    if (pairBlocked) return;
+    setCounterReplaceProposalId(proposal.id);
+    setCounterPrefill({
+      sport: proposal.sport?.trim() || "",
+      place: proposal.location?.trim() || "",
+    });
+    setSuggestionModalExtras(null);
+    setModalOpen(true);
+  }
+
+  function handleHeaderSlotAction() {
+    if (pairBlocked || !canSendActivity) return;
+    if (openPrecisePending) {
+      openModifySlotFlow(openPrecisePending);
+      return;
+    }
+    if (hasAcceptedProposal) {
+      setMeetupSheetOpen(true);
+      return;
+    }
+    setSuggestionModalExtras(null);
+    openActivityComposer();
+  }
+
+  function handleMeetupSheetModify() {
+    setMeetupSheetOpen(false);
+    if (
+      meetupConfirmed &&
+      effectiveMeetupPayload &&
+      acceptedProposalForRl &&
+      user?.id &&
+      conversationId
+    ) {
+      void (async () => {
+        setMeetupSheetBusy(true);
+        try {
+          const next = stampModifyFlow(effectiveMeetupPayload);
+          await saveMeetupConfirmation({
+            proposalId: acceptedProposalForRl.id,
+            conversationId,
+            senderId: user.id,
+            payload: finalizeMeetupEngagementPayload(next, user.id, partnerUserId),
+          });
+          await reloadProposals(conversationId);
+          await reloadChatMessages(conversationId);
+        } finally {
+          setMeetupSheetBusy(false);
+        }
+      })();
+      return;
+    }
+    if (acceptedProposalForRl) openModifySlotFlow(acceptedProposalForRl);
+  }
+
+  function handleMeetupSheetCancel() {
+    if (!acceptedProposalForRl || !user?.id || !conversationId) return;
+    void (async () => {
+      setMeetupSheetBusy(true);
+      try {
+        if (meetupConfirmed && effectiveMeetupPayload) {
+          const next = stampCleanCancelFromCard(effectiveMeetupPayload, user.id);
+          await saveMeetupConfirmation({
+            proposalId: acceptedProposalForRl.id,
+            conversationId,
+            senderId: user.id,
+            payload: finalizeMeetupEngagementPayload(next, user.id, partnerUserId),
+          });
+          await reloadProposals(conversationId);
+          await reloadChatMessages(conversationId);
+        } else {
+          await respondToProposal(acceptedProposalForRl.id, "cancelled");
+        }
+        setMeetupSheetOpen(false);
+      } finally {
+        setMeetupSheetBusy(false);
+      }
+    })();
   }
 
   function openActivityComposer() {
@@ -1557,12 +1810,9 @@ export default function Chat() {
     }
     const scheduledAtIso = scheduledAtForRpc ?? fallbackSchedule.scheduledAt;
     const dateLocale = language === "en" ? "en-GB" : "fr-FR";
-    const timeLabel = (() => {
-      if (!scheduledAtIso) return fallbackSchedule.timeLabel;
-      const d = new Date(scheduledAtIso);
-      if (Number.isNaN(d.getTime())) return fallbackSchedule.timeLabel;
-      return d.toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" });
-    })();
+    const timeLabel = scheduledAtIso
+      ? formatActivitySlotLabel(scheduledAtIso, dateLocale) || fallbackSchedule.timeLabel
+      : fallbackSchedule.timeLabel;
     const loc = payload.place.trim() || t("place_to_define");
 
     let counterPrev: ProposalRow | null = null;
@@ -1636,6 +1886,7 @@ export default function Chat() {
           timeSlot: timeLabel,
           location: loc,
           note: payload.message.trim() || null,
+          scheduledAt: scheduledAtIso,
         });
       }
 
@@ -1715,6 +1966,7 @@ export default function Chat() {
         return;
       }
       setMyActivityOutcomes((prev) => ({ ...prev, [proposalId]: sentiment }));
+      setOutingFeedbackSheetOpen(false);
     } finally {
       setOutcomeSubmitting(false);
     }
@@ -1747,24 +1999,66 @@ export default function Chat() {
     setMessagePolicyError(null);
     setModerationErrorKind(null);
     setSendingMessage(true);
-    await sendTypingStop();
-    const { error } = await supabase.from(CHAT_MESSAGES_TABLE).insert({
-      conversation_id: conversationId,
-      sender_id: user.id,
-      body: text,
-    });
-    setSendingMessage(false);
-    if (error) {
-      logSupabaseTableError(CHAT_MESSAGES_TABLE, "insert", error);
-      const msg = (error.message ?? "").toLowerCase();
-      if (error.code === "23514" || /contenu non autorisé|splove:/i.test(msg)) {
-        setMessagePolicyError(t("safety_content_refusal"));
-        setModerationErrorKind("contact");
+    try {
+      await sendTypingStop();
+      console.log("[SEND_MESSAGE_INSERT_ATTEMPT]", {
+        conversationId,
+        senderId: user.id,
+        bodyLength: text.length,
+      });
+      const { data: inserted, error } = await supabase
+        .from(CHAT_MESSAGES_TABLE)
+        .insert({
+          conversation_id: conversationId,
+          sender_id: user.id,
+          body: text,
+        })
+        .select("id")
+        .single();
+      if (error) {
+        console.log("[SEND_MESSAGE_INSERT_ERROR]", {
+          conversationId,
+          code: error.code ?? null,
+          message: error.message ?? null,
+          details: error.details ?? null,
+          hint: error.hint ?? null,
+        });
+        logSupabaseTableError(CHAT_MESSAGES_TABLE, "insert", error);
+        const msg = (error.message ?? "").toLowerCase();
+        if (error.code === "23514" || /contenu non autorisé|splove:/i.test(msg)) {
+          setMessagePolicyError(t("safety_content_refusal"));
+          setModerationErrorKind("contact");
+        } else {
+          const friendly = (error.message ?? "").trim() || t("chat_err_messages_load");
+          setMessagePolicyError(friendly);
+          setModerationErrorKind(null);
+        }
+        return;
       }
-      return;
+      console.log("[SEND_MESSAGE_INSERT_SUCCESS]", {
+        conversationId,
+        messageId: inserted?.id ?? null,
+      });
+      console.log("[MESSAGE_NOTIFICATION_CREATE_SUCCESS]", {
+        conversationId,
+        messageId: inserted?.id ?? null,
+      });
+      setDraftMessage("");
+      stickToBottomRef.current = true;
+      await reloadChatMessages(conversationId);
+      requestScrollToBottom({ force: true, behavior: "auto" });
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      console.log("[SEND_MESSAGE_INSERT_ERROR]", {
+        conversationId,
+        message: err.message,
+        stack: err.stack ?? null,
+      });
+      setMessagePolicyError(err.message.trim() || t("chat_err_messages_load"));
+      setModerationErrorKind(null);
+    } finally {
+      setSendingMessage(false);
     }
-    setDraftMessage("");
-    await reloadChatMessages(conversationId);
   }
 
   function handleAddClick() {
@@ -1773,6 +2067,20 @@ export default function Chat() {
       console.error("[Chat] add blocked reason", "notReady");
       return;
     }
+    const gate = resolveTextSendGate();
+    const text = draftMessage.trim();
+    console.log("[SEND_MESSAGE_CLICK]", {
+      currentUserId: user.id,
+      matchId: chatMatchId,
+      text,
+      messagesCount: chatMessages.length,
+      firstMessageSenderId: gate.firstMessageSenderId,
+      femaleUserId: gate.femaleUserId,
+      canSend: gate.canSend,
+      blockReason: gate.blockReason,
+      conversationStarted: gate.conversationStarted,
+      policyReason: gate.reason,
+    });
     if (pairBlocked) {
       console.error("[Chat] add blocked reason", "pairBlocked");
       setMessagePolicyError(t("chat_error_exchange_blocked"));
@@ -1782,7 +2090,6 @@ export default function Chat() {
       console.error("[Chat] add blocked reason", "firstMessagePolicy");
       return;
     }
-    const text = draftMessage.trim();
     if (!text) {
       console.error("[Chat] add blocked reason", "emptyDraft");
       setMessagePolicyError(t("chat_error_write_first"));
@@ -1850,15 +2157,27 @@ export default function Chat() {
     });
     setProposals((prev) => prev.map((row) => (row.id === proposalId ? optimistic : row)));
     if (proposalDetail?.id === proposalId) setProposalDetail(optimistic);
+    if (!isPendingProposalStatus(status)) {
+      proposalTerminalOverrideRef.current = { id: proposalId, row: optimistic };
+      setLatestProposalTop((prev) => (prev?.id === proposalId ? optimistic : prev));
+    }
 
     try {
-      if (status === "accepted") {
-        await acceptConversationProposal(proposalId);
-      } else if (status === "declined") {
-        await declineConversationProposal(proposalId);
-      } else {
-        await cancelConversationProposal(proposalId);
-      }
+      const response =
+        status === "accepted"
+          ? await acceptActivityProposal(supabase, {
+              proposalId,
+              conversationId,
+              currentUserId: user.id,
+            })
+          : status === "declined"
+            ? await declineActivityProposal(supabase, {
+                proposalId,
+                conversationId,
+                currentUserId: user.id,
+              })
+            : await cancelActivityProposal(supabase, { proposalId });
+      if ("error" in response) throw new Error(response.error.message);
       setProposalOutcomeNotice({ status });
       setProposalDetail(null);
       setMessagePolicyError(null);
@@ -1875,6 +2194,9 @@ export default function Chat() {
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
+      if (!isPendingProposalStatus(status)) {
+        proposalTerminalOverrideRef.current = null;
+      }
       if (import.meta.env.DEV) console.warn("[Chat] respondToProposal error", msg);
       if (msg && msg !== "chat_error_proposal_not_found") {
         const friendly = userFacingError(t, msg).trim();
@@ -1936,14 +2258,11 @@ export default function Chat() {
 
   function handleProposeActivityClick() {
     if (pairBlocked) return;
-    if (hasPendingProposal && pendingProposal) {
-      scrollToProposalCard(pendingProposal.id);
-      return;
-    }
     if (hasAcceptedProposal) {
       setMessagePolicyError(t("chat_error_activity_confirmed"));
       return;
     }
+    if (hasPendingProposal) return;
     setSuggestionModalExtras(null);
     openActivityComposer();
   }
@@ -1981,7 +2300,10 @@ export default function Chat() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
+    <div
+      className="splove-chat-shell bg-app-bg font-sans"
+      style={{ paddingBottom: chatConversationInsets.shellPaddingBottomPx }}
+    >
       <header
         className="relative shrink-0 border-b border-app-border/80 bg-app-card px-3 pb-3"
         style={{ paddingTop: CHAT_HEADER_SAFE_AREA_PADDING_TOP }}
@@ -1989,47 +2311,78 @@ export default function Chat() {
         <div className="mx-auto flex max-w-md items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate(CHAT_BACK_TO_MOVE_PATH)}
-            aria-label="SPLove — Move"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/30"
+            onClick={() => navigateBackToMessagesList(navigate, location)}
+            aria-label={t("back")}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-app-text transition hover:bg-app-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/30"
           >
-            <img src={sploveMark} alt="" aria-hidden className="h-7 w-7 object-contain" />
+            <ChevronLeft aria-hidden size={24} strokeWidth={2} />
           </button>
 
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-1">
-            <div className="flex max-w-full items-center gap-2">
-              {partnerPhoto ? (
-                partnerPhotoDisplay ? (
-                  <img
-                    src={partnerPhotoDisplay}
-                    alt=""
-                    className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-app-border"
-                  />
-                ) : (
-                  <div className="h-9 w-9 shrink-0 rounded-full bg-app-border ring-2 ring-app-border" />
-                )
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {partnerPhoto ? (
+              partnerPhotoDisplay ? (
+                <img
+                  src={partnerPhotoDisplay}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-app-border"
+                />
               ) : (
                 <div className="h-9 w-9 shrink-0 rounded-full bg-app-border ring-2 ring-app-border" />
-              )}
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h1 className="truncate text-[15px] font-bold text-app-text">
-                    {partnerName?.trim() || t("chat_plan_activity")}
-                  </h1>
-                  {partnerPresenceLabel === t("chat_presence_online") ? (
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 ring-2 ring-app-card"
-                      aria-hidden
-                    />
-                  ) : null}
-                  {partnerIdentityVerifiedBadge ? <VerifiedBadge variant="compact" /> : null}
-                </div>
-                {partnerPresenceLabel ? (
-                  <p className="truncate text-center text-[11px] text-app-muted">{partnerPresenceLabel}</p>
+              )
+            ) : (
+              <div className="h-9 w-9 shrink-0 rounded-full bg-app-border ring-2 ring-app-border" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate text-[15px] font-bold text-app-text">
+                  {partnerName?.trim() || t("chat_plan_activity")}
+                </h1>
+                {partnerPresenceLabel === t("chat_presence_online") ? (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 ring-2 ring-app-card"
+                    aria-hidden
+                  />
                 ) : null}
+                {partnerIdentityVerifiedBadge ? <VerifiedBadge variant="compact" /> : null}
               </div>
+              {conversationPlay ? (
+                <p
+                  className="truncate text-[11px] font-medium leading-tight"
+                  style={{ color: `rgb(${conversationPlay.accentRgb})` }}
+                >
+                  <span aria-hidden>{conversationPlay.emoji} </span>
+                  {t(SPLOVE_PLAY_META[conversationPlay.play].lineKey)}
+                </p>
+              ) : partnerPresenceLabel ? (
+                <p className="truncate text-[11px] text-app-muted">{partnerPresenceLabel}</p>
+              ) : null}
+              {conversationPlay && partnerPresenceLabel ? (
+                <p className="truncate text-[10px] text-app-muted">{partnerPresenceLabel}</p>
+              ) : null}
             </div>
           </div>
+
+          {!pairBlocked && canSendActivity ? (
+            hasAcceptedProposal ? (
+              <button
+                type="button"
+                onClick={() => setMeetupSheetOpen(true)}
+                className="inline-flex h-9 max-w-[8.75rem] shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 text-[10px] font-bold leading-tight text-emerald-100 transition hover:bg-emerald-500/20"
+              >
+                <span aria-hidden>📍</span>
+                <span className="truncate">{t("chat_cta_prepare_meetup")}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleHeaderSlotAction}
+                aria-label={hasMeetupSlot ? t("chat_edit_slot") : t("chat_create_slot")}
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-app-text transition hover:bg-app-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/30"
+              >
+                <Calendar aria-hidden size={21} strokeWidth={2} />
+              </button>
+            )
+          ) : null}
 
           <button
             type="button"
@@ -2121,11 +2474,37 @@ export default function Chat() {
         ) : null}
       </header>
 
-      <main className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col px-4 pt-4">
+      <main ref={chatMainRef} className="splove-chat-shell__main mx-auto w-full min-w-0 max-w-md flex-1 px-4 pt-4">
         {pairBlocked ? (
           <p className="mb-3 rounded-xl border border-app-border bg-app-border/90 px-3 py-2.5 text-sm leading-snug text-app-text">
             {t("chat_blocked_organize")}
           </p>
+        ) : null}
+        {!pairBlocked ? (
+          <ChatMeetupPinnedSection
+            pairBlocked={pairBlocked}
+            conversationPlay={conversationPlay}
+            slotProposal={slotCardProposal}
+            meetupPayload={effectiveMeetupPayload}
+            meetupConfirmed={meetupConfirmed}
+            hasAcceptedProposal={hasAcceptedProposal}
+            nowMs={nowTick}
+            currentUserId={user?.id}
+            conversationReady={Boolean(conversationId && user?.id)}
+            canProposeSlot={canSendActivity && !hasAcceptedProposal}
+            proposalActionLocked={proposalActionBusy}
+            proposalActionInFlightId={proposalActionInFlightId}
+            proposalMutationAction={proposalMutation?.action ?? null}
+            proposalMutationProposalId={proposalMutation?.proposalId ?? null}
+            onProposeSlot={() => handleProposeActivityClick()}
+            onViewMeetup={() => setMeetupSheetOpen(true)}
+            onViewSummary={handleViewSummary}
+            onOpenProposalDetail={(proposal) => setProposalDetail(proposal as ProposalRow)}
+            onAcceptProposal={(proposalId) => void respondToProposal(proposalId, "accepted")}
+            onDeclineProposal={(proposalId) => void respondToProposal(proposalId, "declined")}
+            onModifyProposal={(proposal) => openModifySlotFlow(proposal as ProposalRow)}
+            onCancelProposal={(proposalId) => void respondToProposal(proposalId, "cancelled")}
+          />
         ) : null}
         {!pairBlocked && isActivityPending && pendingWithoutResponse ? (
           <div className="mb-3 rounded-2xl border border-app-border/80 bg-app-card px-4 py-3 shadow-sm">
@@ -2152,7 +2531,7 @@ export default function Chat() {
             )}
           </div>
         ) : null}
-        {!pairBlocked && isActivityConfirmed && compactConfirmedDetailLine ? (
+        {!pairBlocked && isActivityConfirmed && compactConfirmedDetailLine && !hasAcceptedProposal ? (
           <ChatConfirmedActivityCard
             detailLine={compactConfirmedDetailLine}
             onViewMeetup={() => navigate("/mes-rencontres?tab=confirmed")}
@@ -2205,41 +2584,13 @@ export default function Chat() {
             pendingProposal
               ? () => {
                   console.log("[Chat] active proposal clicked", pendingProposal.id);
-                  scrollToProposalCard(pendingProposal.id);
                 }
               : undefined
           }
         />
         ) : null}
 
-        {feedbackEligibleProposal && !pairBlocked ? (
-          <div className="mb-3 rounded-2xl border border-app-border/70 bg-app-card/90 px-3 py-2.5 shadow-sm ring-1 ring-white/[0.04]">
-            <p className="text-[11px] font-medium leading-snug text-app-muted">
-              {t("chat_feedback_outing_hint")}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {(
-                [
-                  { s: "positive" as const, labelKey: "chat_feedback_positive" as const },
-                  { s: "neutral" as const, labelKey: "chat_feedback_neutral" as const },
-                  { s: "negative" as const, labelKey: "chat_feedback_negative" as const },
-                ] as const
-              ).map(({ s, labelKey }) => (
-                <button
-                  key={s}
-                  type="button"
-                  disabled={outcomeSubmitting}
-                  onClick={() => void submitActivityOutcome(feedbackEligibleProposal.id, s)}
-                  className="rounded-full border border-app-border/90 bg-app-bg px-3 py-1.5 text-[11px] font-semibold text-app-text transition hover:bg-app-border disabled:opacity-50"
-                >
-                  {t(labelKey)}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {proposalOutcomeNotice && !hasAcceptedProposal ? (
+        {showProposalOutcomeNotice && proposalOutcomeNotice ? (
           <div className="mb-3 rounded-2xl border border-app-border/90 bg-app-card px-4 py-3 text-center text-[13px] font-semibold leading-snug text-app-text shadow-sm">
             {proposalOutcomeNotice.status === "accepted"
               ? t("chat_proposal_outcome_accepted")
@@ -2258,42 +2609,11 @@ export default function Chat() {
           </div>
         ) : null}
 
-        {isActivityPending && headerProposal?.id && isPendingProposalStatus(headerProposal.status) ? (
-          <div className="mb-3">
-            <ProposalCard
-              proposal={headerProposal}
-              currentUserId={user?.id}
-              conversationReady={Boolean(conversationId && user?.id)}
-              pairBlocked={pairBlocked}
-              mine={headerProposal.proposer_id === user?.id}
-              proposalActionLocked={proposalActionBusy}
-              proposalActionInFlightId={proposalActionInFlightId}
-              proposalMutationAction={
-                proposalMutation?.proposalId === headerProposal.id &&
-                proposalMutation.action !== "counter"
-                  ? proposalMutation.action
-                  : null
-              }
-              onOpenDetail={() => setProposalDetail(headerProposal)}
-              onAccept={() => void respondToProposal(headerProposal.id, "accepted")}
-              onDecline={() => void respondToProposal(headerProposal.id, "declined")}
-              onCounter={() => {
-                setCounterReplaceProposalId(headerProposal.id);
-                setCounterPrefill({
-                  sport: headerProposal.sport?.trim() || "",
-                  place: headerProposal.location?.trim() || "",
-                });
-                openActivityComposer();
-              }}
-              onCancel={() => void respondToProposal(headerProposal.id, "cancelled")}
-            />
-          </div>
-        ) : null}
-
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-4">
-          {conversationPlay ? (
-            <ReceivedPlayIntentCard presentation={conversationPlay} className="mb-1" />
-          ) : null}
+        <div
+          ref={messagesScrollRef}
+          className="splove-chat-messages-scroll min-h-0 min-w-0 flex-1 space-y-3 pb-2"
+          style={{ paddingBottom: `${chatConversationInsets.messagesScrollPaddingBottomPx}px` }}
+        >
           {!pairBlocked && chatTimeline.length === 0 && chatSessionPhase === "new_match" ? (
             <div className="space-y-2" aria-label={t("chat_quick_suggestions_aria")}>
               <p className="text-[13px] font-semibold text-app-text">{t("chat_start_conversation")}</p>
@@ -2314,196 +2634,133 @@ export default function Chat() {
               ))}
             </div>
           ) : null}
-            <div className="space-y-2">
+            <div className="space-y-3">
               {chatTimeline.map((item) => {
-                if (item.kind === "message") {
-                  const m = item.message;
-                  const mine = m.sender_id === user?.id;
-                  const mt = m.message_type ?? "text";
-                  if (hasAcceptedProposal && (mt === "activity_proposal" || mt === "activity_proposal_response")) {
-                    return null;
-                  }
-                  if (mt === "activity_proposal_response") {
-                    return (
-                      <div key={item.sortKey} className="flex flex-col items-center">
-                        <ActivityResponseBubble message={m} />
-                        <ChatMessageMeta createdAt={m.created_at} align="center" />
-                      </div>
-                    );
-                  }
-                  const showReadStatus = mine && lastOwnOutgoingMessage?.id === m.id;
-                  return (
-                    <div
-                      key={item.sortKey}
-                      className={`flex max-w-[85%] flex-col ${mine ? "ml-auto items-end" : "mr-auto items-start"}`}
-                    >
-                      <div
-                        className={
-                          mine
-                            ? `chat-message-bubble ${getOwnMessageBubbleClassName(chatAccentTheme)}`
-                            : "chat-message-bubble rounded-2xl border border-app-border bg-app-card px-3.5 py-2.5 text-sm leading-snug text-app-text shadow-sm"
-                        }
-                        {...{ "x-apple-data-detectors": "false" }}
-                      >
-                        {m.body}
-                      </div>
-                      <ChatMessageMeta
-                        createdAt={m.created_at}
-                        align={mine ? "right" : "left"}
-                        readAt={m.read_at}
-                        showReadStatus={showReadStatus}
-                      />
-                    </div>
-                  );
-                }
-                const p = item.proposal;
-                if (!p?.id) return null;
-                const mine = p.proposer_id === user?.id;
-                const linkedOwnMsg =
-                  mine && lastOwnOutgoingMessage?.activity_proposal_id === p.id
-                    ? lastOwnOutgoingMessage
-                    : (chatMessages.find(
-                        (row) => row.activity_proposal_id === p.id && row.sender_id === user?.id,
-                      ) ?? null);
-                const showProposalReadStatus =
-                  mine && linkedOwnMsg != null && lastOwnOutgoingMessage?.id === linkedOwnMsg.id;
+                const m = item.message;
+                const mine = m.sender_id === user?.id;
+                const mt = m.message_type ?? "text";
+                const showReadStatus = mine && lastOwnOutgoingMessage?.id === m.id;
                 return (
                   <div
                     key={item.sortKey}
-                    className={`flex max-w-[92%] flex-col ${mine ? "ml-auto items-end" : "mr-auto items-start"}`}
+                    className={`flex max-w-[80%] min-w-0 flex-col ${mine ? "ml-auto items-end" : "mr-auto items-start"}`}
                   >
-                    <ActivityProposalBubble
-                      proposal={p}
-                      currentUserId={user?.id}
-                      conversationReady={Boolean(conversationId && user?.id)}
-                      pairBlocked={pairBlocked}
-                      mine={mine}
-                      proposalActionLocked={proposalActionBusy}
-                      proposalActionInFlightId={proposalActionInFlightId}
-                      proposalMutationAction={
-                        proposalMutation?.proposalId === p.id &&
-                        proposalMutation.action !== "counter"
-                          ? proposalMutation.action
-                          : null
+                    <div
+                      className={
+                        mine
+                          ? `chat-message-bubble ${getOwnMessageBubbleClassName(chatAccentTheme)}`
+                          : "chat-message-bubble rounded-2xl border border-app-border bg-app-card px-3.5 py-2.5 text-sm leading-snug text-app-text shadow-sm"
                       }
-                      onOpenDetail={() => setProposalDetail(p)}
-                      onAccept={() => void respondToProposal(p.id, "accepted")}
-                      onDecline={() => void respondToProposal(p.id, "declined")}
-                      onCounter={() => {
-                        setCounterReplaceProposalId(p.id);
-                        setCounterPrefill({
-                          sport: p.sport?.trim() || "",
-                          place: p.location?.trim() || "",
-                        });
-                        openActivityComposer();
-                      }}
-                      onCancel={() => void respondToProposal(p.id, "cancelled")}
-                    />
+                      {...{ "x-apple-data-detectors": "false" }}
+                    >
+                      {mt === "coup_franc" && !mine ? (
+                        <div className="mb-1.5">
+                          <CoupFrancBadge label={t("coup_franc.badge")} />
+                        </div>
+                      ) : null}
+                      {m.body}
+                    </div>
                     <ChatMessageMeta
-                      createdAt={p.created_at}
+                      createdAt={m.created_at}
                       align={mine ? "right" : "left"}
-                      readAt={linkedOwnMsg?.read_at}
-                      showReadStatus={showProposalReadStatus}
+                      readAt={m.read_at}
+                      showReadStatus={showReadStatus}
                     />
                   </div>
                 );
               })}
             </div>
-        </div>
-
-        <div
-          className="shrink-0 space-y-3 border-t border-app-border/80 bg-app-bg pt-3"
-          style={{ paddingBottom: resolveChatComposerPaddingBottom(keyboardInsetPx) }}
-        >
-          {!pairBlocked && partnerName && partnerTypingUntil > Date.now() ? (
-            <p className="text-[12px] italic leading-snug text-app-muted" aria-live="polite">
-              {t("chat_typing", { name: partnerName ?? "" })}
-            </p>
-          ) : null}
-          {!pairBlocked ? (
-            <>
-              <div className="flex items-center gap-2 rounded-full border border-app-border/90 bg-app-card px-2 py-1.5">
-                <ChatEmojiPicker
-                  disabled={sendingMessage || pairBlocked}
-                  onEmojiSelect={(emoji) => appendEmojiToDraft(emoji)}
-                />
-                <textarea
-                  ref={chatMessageInputRef}
-                  value={draftMessage}
-                  onChange={(e) => {
-                    setDraftMessage(e.target.value);
-                    setMessagePolicyError(null);
-                    setModerationErrorKind(null);
-                    scheduleTypingPulse();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleAddClick();
-                    }
-                  }}
-                  placeholder={t("chat_placeholder")}
-                  rows={1}
-                  disabled={sendingMessage || pairBlocked}
-                  enterKeyHint="send"
-                  autoComplete="off"
-                  className={`max-h-24 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm text-app-text placeholder:text-app-muted focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${canSendFreeMessage ? chatInputFocusClass : ""}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddClick()}
-                  disabled={sendingMessage}
-                  aria-label={t("chat_add")}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-                  style={{ background: chatSendButtonStyle.bg, color: chatSendButtonStyle.text }}
-                >
-                  <IconSend size={18} color="currentColor" />
-                </button>
-              </div>
-            </>
-          ) : null}
-          {messagePolicyError ? (
             <div
-              role="alert"
-              className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[13px] leading-snug text-amber-100"
-            >
-              <p>{messagePolicyError}</p>
-              {moderationErrorKind === "commerce" ? (
-                <button
-                  type="button"
-                  className="mt-2 text-[12px] font-semibold underline decoration-amber-200/50 underline-offset-2"
-                  onClick={() => {
-                    const ok = window.confirm(t("chat_moderation_false_positive_confirm"));
-                    if (!ok) return;
-                    setMessagePolicyError(null);
-                    setModerationErrorKind(null);
-                    if (partnerUserId) setReportOpen(true);
-                  }}
-                >
-                  {t("chat_moderation_false_positive")}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {!pairBlocked && canSendActivity && isPostMatchNoActivity ? (
-            <button
-              type="button"
-              data-testid="chat-primary-propose-activity"
-              onClick={() => handleProposeActivityClick()}
-              disabled={pairBlocked || !canSendActivity || hasPendingProposal || hasAcceptedProposal}
-              className="w-full rounded-xl py-3.5 text-sm font-bold shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ backgroundColor: BRAND_BG, color: TEXT_ON_BRAND }}
-            >
-              {t("chat_propose_activity_cta")}
-            </button>
-          ) : null}
-          {!pairBlocked && isActivityPending ? (
-            <p className="rounded-xl border border-app-border/80 bg-app-card/80 px-3 py-2.5 text-center text-[12px] leading-snug text-app-muted">
-              {t("chat_double_slot_waiting")}
-            </p>
-          ) : null}
+              ref={messagesEndRef}
+              className="h-1 shrink-0"
+              aria-hidden
+            />
         </div>
       </main>
+
+      <div
+        ref={composerDockRef}
+        className={`splove-chat-composer-dock shrink-0 border-t border-app-border/80 px-4 py-2${keyboardOpen ? " splove-chat-composer-dock--keyboard-open" : ""}`}
+        style={{
+          paddingBottom: chatConversationInsets.composerPaddingBottom,
+        }}
+      >
+        {!pairBlocked && partnerName && partnerTypingUntil > Date.now() ? (
+          <p className="mb-1.5 text-[12px] italic leading-snug text-app-muted" aria-live="polite">
+            {t("chat_typing", { name: partnerName ?? "" })}
+          </p>
+        ) : null}
+        {!pairBlocked ? (
+          <>
+            <div className="flex h-11 min-w-0 items-center gap-2 rounded-full border border-app-border/90 bg-app-card px-2">
+              <ChatEmojiPicker
+                disabled={sendingMessage || pairBlocked}
+                onEmojiSelect={(emoji) => appendEmojiToDraft(emoji)}
+              />
+              <textarea
+                ref={chatMessageInputRef}
+                value={draftMessage}
+                onChange={(e) => {
+                  setDraftMessage(e.target.value);
+                  setMessagePolicyError(null);
+                  setModerationErrorKind(null);
+                  scheduleTypingPulse();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    handleAddClick();
+                  }
+                }}
+                onFocus={() => {
+                  if (stickToBottomRef.current) {
+                    window.setTimeout(() => requestScrollToBottom({ behavior: "auto" }), 320);
+                  }
+                }}
+                placeholder={t("chat_placeholder")}
+                rows={1}
+                disabled={sendingMessage || pairBlocked}
+                enterKeyHint="send"
+                autoComplete="off"
+                className={`max-h-20 min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-snug text-app-text placeholder:text-app-muted focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${canSendFreeMessage ? chatInputFocusClass : ""}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleAddClick()}
+                disabled={sendingMessage}
+                aria-label={t("chat_add")}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ background: chatSendButtonStyle.bg, color: chatSendButtonStyle.text }}
+              >
+                <IconSend size={18} color="currentColor" />
+              </button>
+            </div>
+          </>
+        ) : null}
+        {messagePolicyError ? (
+          <div
+            role="alert"
+            className="mt-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[13px] leading-snug text-amber-100"
+          >
+            <p>{messagePolicyError}</p>
+            {moderationErrorKind === "commerce" ? (
+              <button
+                type="button"
+                className="mt-2 text-[12px] font-semibold underline decoration-amber-200/50 underline-offset-2"
+                onClick={() => {
+                  const ok = window.confirm(t("chat_moderation_false_positive_confirm"));
+                  if (!ok) return;
+                  setMessagePolicyError(null);
+                  setModerationErrorKind(null);
+                  if (partnerUserId) setReportOpen(true);
+                }}
+              >
+                {t("chat_moderation_false_positive")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       {proposalDetail ? (
         <div
@@ -2647,6 +2904,27 @@ export default function Chat() {
         </div>
       ) : null}
 
+      <ChatOutingFeedbackSheet
+        open={outingFeedbackSheetOpen && Boolean(outingFeedbackEligibleProposal)}
+        busy={outcomeSubmitting}
+        onClose={() => setOutingFeedbackSheetOpen(false)}
+        onSubmit={(sentiment) => {
+          if (!outingFeedbackEligibleProposal?.id) return;
+          void submitActivityOutcome(outingFeedbackEligibleProposal.id, sentiment);
+        }}
+      />
+
+      <ChatMeetupDetailSheet
+        open={meetupSheetOpen}
+        onClose={() => setMeetupSheetOpen(false)}
+        proposal={acceptedProposalForRl}
+        meetupPayload={effectiveMeetupPayload}
+        meetupConfirmed={meetupConfirmed}
+        onModify={handleMeetupSheetModify}
+        onCancel={handleMeetupSheetCancel}
+        actionBusy={meetupSheetBusy || proposalActionBusy}
+      />
+
       <ProposalComposerModal
         open={modalOpen}
         onClose={() => {
@@ -2700,7 +2978,7 @@ export default function Chat() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed bottom-24 left-1/2 z-[120] max-w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-app-border/90 bg-app-card px-4 py-2.5 text-center text-[13px] leading-snug text-app-text shadow-lg"
+          className="pointer-events-none fixed bottom-24 left-1/2 z-[120] max-w-[min(20rem,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-app-border/90 bg-app-card px-4 py-2.5 text-center text-[13px] leading-snug text-app-text shadow-lg"
         >
           {policyToast}
         </div>

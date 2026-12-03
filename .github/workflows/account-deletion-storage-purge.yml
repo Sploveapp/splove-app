@@ -1,0 +1,44 @@
+# Worker externe de reprise Storage — PAS pg_cron.
+#
+# Défaut : manuel uniquement (workflow_dispatch). Aucun schedule.
+# Production qkcmtnhkfhxnfsbybugf : refusée par le script Node.
+# Secrets GitHub (jamais VITE_, jamais echo) :
+#   SPLOVE_STORAGE_PURGE_URL     ex. http://127.0.0.1:8799/functions/v1/purge-deleted-account-storage
+#   SPLOVE_STORAGE_PURGE_APIKEY  service_role du lab / staging — pas la clé prod
+#
+# Pour activer un cron plus tard (autorisation explicite) :
+#   on:
+#     schedule:
+#       - cron: "* * * * *"
+# et uniquement une URL non-production tant que le palier B pg_cron n’est pas armé.
+#
+# Ce workflow ne déploie aucune Edge Function.
+
+name: account-deletion-storage-purge
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Taper purge pour lancer un POST unique (lab/staging)"
+        required: true
+        type: string
+
+jobs:
+  purge:
+    if: github.event.inputs.confirm == 'purge'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: POST purge worker
+        env:
+          SPLOVE_STORAGE_PURGE_WORKER: "1"
+          SPLOVE_STORAGE_PURGE_URL: ${{ secrets.SPLOVE_STORAGE_PURGE_URL }}
+          SPLOVE_STORAGE_PURGE_APIKEY: ${{ secrets.SPLOVE_STORAGE_PURGE_APIKEY }}
+          SPLOVE_STORAGE_PURGE_ALLOW_REMOTE: ${{ secrets.SPLOVE_STORAGE_PURGE_ALLOW_REMOTE }}
+        run: node --experimental-strip-types scripts/account-deletion-storage-purge-worker.ts

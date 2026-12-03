@@ -4,6 +4,9 @@ import {
   type SploveCreditType,
   type SploveIapProductId,
 } from "../types/sploveCommerce.types";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
+import { isKnownSuspendedProductId, isSuspendedStoreProduct } from "../constants/suspendedCommerce";
+import { fetchCommerceSuspensionFlags } from "../lib/suspendedCommerceAccess";
 import { supabase } from "../lib/supabase";
 
 /** Receipt / Play token validation — implement server-side later; web stub always fails open to “manual grant”. */
@@ -11,8 +14,137 @@ export type PurchaseVerificationResult =
   | { valid: true; note?: string }
   | { valid: false; reason: string };
 
+const BETA_FREE_BLOCKED = { ok: false as const, error: "public_beta_free_mode" };
+
 function creditTypeUsesCatalogDuration(ft: SploveCreditType): boolean {
   return ft === "boost_visibility" || ft === "ghost_mode" || ft === "priority_meet";
+}
+
+/**
+ * Bêta publique uniquement — persiste l'activation simulée côté Supabase
+ * (profiles.second_chance_credits, feature_activations, etc.).
+ * Bloqué côté client si PUBLIC_BETA_FREE_MODE=false ; bloqué côté serveur si
+ * splove_beta_commerce_enabled()=false.
+ */
+export async function betaSimulateFeatureActivation(
+  userId: string,
+  featureType: SploveCreditType,
+  durationMinutes: number,
+): Promise<{
+  ok: boolean;
+  error?: string;
+  expires_at?: string | null;
+  second_chance_credits?: number;
+}> {
+  if (!isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
+  if (!(await ensureSelf(userId))) {
+    return { ok: false, error: "auth_mismatch" };
+  }
+
+  const { data, error } = await supabase.rpc("splove_beta_simulate_feature_activation", {
+    p_feature_type: featureType,
+    p_duration_minutes: creditTypeUsesCatalogDuration(featureType)
+      ? durationMinutes
+      : null,
+  });
+
+  if (error) {
+    const rpcMissing =
+      error.code === "42883" ||
+      /splove_beta_simulate_feature_activation/i.test(error.message ?? "");
+    if (rpcMissing && featureType === "ghost_mode") {
+      const ghostRes = await setGhostMode(userId, true, durationMinutes);
+      if (!ghostRes.ok) {
+        return { ok: false, error: ghostRes.error ?? "ghost_mode_failed" };
+      }
+      return { ok: true, expires_at: ghostRes.expires_at ?? null };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  const row = data as {
+    ok?: boolean;
+    error?: string;
+    expires_at?: string | null;
+    ends_at?: string | null;
+    second_chance_credits?: number;
+  } | null;
+
+  if (row?.ok !== true) {
+    return { ok: false, error: typeof row?.error === "string" ? row.error : "beta_simulate_failed" };
+  }
+
+  const expiresAt =
+    typeof row.expires_at === "string"
+      ? row.expires_at
+      : typeof row.ends_at === "string"
+        ? row.ends_at
+        : null;
+
+  return {
+    ok: true,
+    expires_at: expiresAt,
+    second_chance_credits:
+      typeof row.second_chance_credits === "number" ? row.second_chance_credits : undefined,
+  };
+}
+
+/** Bêta publique uniquement — active SPLove+ via profiles.beta_splove_plus_unlocked. */
+export async function betaSimulateSplovePlusPack(
+  userId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
+  if (!(await ensureSelf(userId))) {
+    return { ok: false, error: "auth_mismatch" };
+  }
+
+  const { data, error } = await supabase.rpc("splove_beta_simulate_splove_plus_pack");
+
+  if (error) {
+    const rpcMissing =
+      error.code === "42883" ||
+      /splove_beta_simulate_splove_plus_pack/i.test(error.message ?? "");
+    if (rpcMissing) {
+      return persistSplovePlusUnlockedProfile(userId);
+    }
+    return { ok: false, error: error.message };
+  }
+
+  const row = data as { ok?: boolean; error?: string } | null;
+  if (row?.ok !== true) {
+    return { ok: false, error: typeof row?.error === "string" ? row.error : "beta_pack_failed" };
+  }
+
+  return { ok: true };
+}
+
+/** Bêta — repli si RPC pack absente : profiles.beta_splove_plus_unlocked (lu par discover_user_has_splove_plus). */
+async function persistSplovePlusUnlockedProfile(
+  userId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ beta_splove_plus_unlocked: true })
+    .eq("id", userId)
+    .select("beta_splove_plus_unlocked")
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const unlocked =
+    data != null &&
+    typeof data === "object" &&
+    (data as { beta_splove_plus_unlocked?: unknown }).beta_splove_plus_unlocked === true;
+
+  return unlocked ? { ok: true } : { ok: false, error: "profile_update_failed" };
 }
 
 /** Placeholder IAP (no StoreKit / Play Billing yet). Simulates fulfilment via Supabase RPC. */
@@ -21,6 +153,17 @@ export async function purchaseProduct(productId: SploveIapProductId): Promise<{
   error?: string;
   purchase_id?: string;
 }> {
+  if (isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
+  if (isKnownSuspendedProductId(productId)) {
+    const flags = await fetchCommerceSuspensionFlags();
+    if (isSuspendedStoreProduct(productId, flags)) {
+      return { ok: false, error: "commerce_suspended" };
+    }
+  }
+
   const { data, error } = await supabase.rpc("splove_complete_mock_purchase", {
     p_product_id: productId,
   });
@@ -43,6 +186,9 @@ export async function verifyPurchase(
   platform: "ios" | "android" | "web",
   receiptOrToken: string,
 ): Promise<PurchaseVerificationResult> {
+  if (isPublicBetaFreeMode()) {
+    return { valid: false, reason: "public_beta_free_mode" };
+  }
   console.info("[sploveCommerce] verifyPurchase stub", { platform, tokenLen: receiptOrToken?.length ?? 0 });
   return { valid: false, reason: "verification_not_implemented" };
 }
@@ -64,6 +210,10 @@ export async function grantCredit(
     metadata?: Record<string, unknown>;
   },
 ): Promise<{ ok: boolean; balance_after?: number; error?: string }> {
+  if (isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
   if (!(await ensureSelf(userId))) {
     return { ok: false, error: "auth_mismatch" };
   }
@@ -91,6 +241,10 @@ export async function consumeCredit(
   userId: string,
   creditType: SploveCreditType,
 ): Promise<{ ok: boolean; need_purchase?: boolean; balance_after?: number; error?: string }> {
+  if (isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
   if (!(await ensureSelf(userId))) {
     return { ok: false, error: "auth_mismatch" };
   }
@@ -128,6 +282,10 @@ export async function activateFeature(
   error?: string;
   expires_at?: string | null;
 }> {
+  if (isPublicBetaFreeMode()) {
+    return BETA_FREE_BLOCKED;
+  }
+
   if (!(await ensureSelf(userId))) {
     return { ok: false, error: "auth_mismatch" };
   }
@@ -153,6 +311,69 @@ export async function activateFeature(
   return {
     ok: true,
     expires_at: typeof row.expires_at === "string" ? row.expires_at : null,
+  };
+}
+
+/**
+ * Mode discret — persistance serveur (bêta publique et repli si splove_activate_feature indisponible).
+ * Écrit dans `feature_activations` (feature_type = ghost_mode).
+ */
+export async function setGhostMode(
+  userId: string,
+  active: boolean,
+  durationMinutes = 1440,
+): Promise<{ ok: boolean; error?: string; expires_at?: string | null }> {
+  if (!(await ensureSelf(userId))) {
+    return { ok: false, error: "auth_mismatch" };
+  }
+
+  const { data, error } = await supabase.rpc("splove_set_ghost_mode", {
+    p_active: active,
+    p_duration_minutes: durationMinutes,
+  });
+
+  if (error) return { ok: false, error: error.message };
+
+  const row = data as { ok?: boolean; error?: string; ends_at?: string | null } | null;
+  if (row?.ok !== true) {
+    return { ok: false, error: typeof row?.error === "string" ? row.error : "ghost_mode_failed" };
+  }
+
+  return {
+    ok: true,
+    expires_at: typeof row.ends_at === "string" ? row.ends_at : null,
+  };
+}
+
+/**
+ * Mode discret Move — bascule Visible / Discret (persistant sur profiles.ghost_move_visible).
+ * Le feed des autres exclut le profil uniquement si ghost_mode actif ET Discret.
+ */
+export async function setGhostMoveVisible(
+  userId: string,
+  visible: boolean,
+): Promise<{ ok: boolean; error?: string; ghost_move_visible?: boolean }> {
+  if (!(await ensureSelf(userId))) {
+    return { ok: false, error: "auth_mismatch" };
+  }
+
+  const { data, error } = await supabase.rpc("splove_set_ghost_move_visible", {
+    p_visible: visible,
+  });
+
+  if (error) return { ok: false, error: error.message };
+
+  const row = data as { ok?: boolean; error?: string; ghost_move_visible?: boolean } | null;
+  if (row?.ok !== true) {
+    return {
+      ok: false,
+      error: typeof row?.error === "string" ? row.error : "ghost_move_visible_failed",
+    };
+  }
+
+  return {
+    ok: true,
+    ghost_move_visible: row.ghost_move_visible === true,
   };
 }
 

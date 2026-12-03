@@ -17,9 +17,7 @@ const t = (key: string, vars?: Record<string, string | number>) => {
     "in_app_notif.social.activity_accepted": "{{name}} a accepté votre activité.",
     "activity_default_sport": "Sport",
     "place_to_define": "Lieu",
-    "splovePlay.training.notifLabel": "Entraînement",
-    "splovePlay.notif.receivedLine":
-      "{{name}} vous a envoyé un {{emoji}} {{playLabel}}.",
+    "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention 👀",
   };
   let out = fr[key] ?? key;
   if (vars) {
@@ -83,7 +81,7 @@ describe("notification copy", () => {
         }),
         t,
       ).line,
-    ).toBe("Linda vous a envoyé un 💚 Entraînement.");
+    ).toBe("Linda vous a envoyé une intention 👀");
 
     expect(
       presentNotification(

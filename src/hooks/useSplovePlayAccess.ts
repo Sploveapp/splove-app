@@ -4,6 +4,10 @@ import {
   resolveSplovePlayAccess,
   type SplovePlayAccess,
 } from "../lib/splovePlayAccess";
+import {
+  SPLOVE_ENTITLEMENT_CHANGED_EVENT,
+  type SploveEntitlementChangedDetail,
+} from "../lib/sploveEntitlementEvents";
 
 const LOCKED_INITIAL: SplovePlayAccess = {
   canSendPremiumPlays: false,
@@ -54,6 +58,22 @@ export function useSplovePlayAccess(): SplovePlayAccess {
     return () => {
       cancelled = true;
     };
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const onEntitlementChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<SploveEntitlementChangedDetail>).detail;
+      if (detail?.userId && detail.userId !== userId) return;
+      invalidateSplovePlayAccessCache();
+      void resolveSplovePlayAccess(userId).then((next) => {
+        cachedUserId = userId;
+        cachedAccess = next;
+        setAccess(next);
+      });
+    };
+    window.addEventListener(SPLOVE_ENTITLEMENT_CHANGED_EVENT, onEntitlementChanged);
+    return () => window.removeEventListener(SPLOVE_ENTITLEMENT_CHANGED_EVENT, onEntitlementChanged);
   }, [userId]);
 
   return access;

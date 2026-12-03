@@ -1,20 +1,13 @@
 import { supabase } from "../lib/supabase";
+import { dispatchInAppNotificationsRefresh } from "../constants";
+import { BELL_NOTIFICATION_KINDS } from "../constants/bellNotificationKinds";
 import { DISCOVER_BETA_SIMPLE_PIPELINE } from "../lib/discoverBetaPipeline";
+import { countUnreadBellSocialNotifications } from "../lib/headerNotificationBadge";
 import { rpcOptional } from "../lib/optionalSupabase";
 import { syncBellNotificationsFromSocialEvents } from "../lib/syncBellNotifications";
 import { syncNativeIconBadge } from "../lib/pushBadgeSync";
 
-/** Centre cloche : likes, Play, matchs, 1er message, activités. */
-export const BELL_NOTIFICATION_KINDS = [
-  "new_like",
-  "play_sent",
-  "new_match",
-  "new_message",
-  "activity_proposed",
-  "activity_accepted",
-  "activity_counter",
-  "meetup_confirmed",
-] as const;
+export { BELL_NOTIFICATION_KINDS } from "../constants/bellNotificationKinds";
 
 export type InAppNotificationRow = {
   id: string;
@@ -53,7 +46,7 @@ export async function pulseInAppNotifications(userId?: string): Promise<number> 
 
 /** Recalcule le badge depuis la base (sans backfill). */
 export async function refreshInAppNotificationBadge(userId?: string): Promise<number> {
-  const count = await countUnreadInAppNotifications();
+  const count = await countUnreadBellSocialNotifications();
   if (userId) void syncNativeIconBadge(userId);
   return count;
 }
@@ -119,4 +112,83 @@ export async function countUnreadInAppNotifications(): Promise<number> {
     return 0;
   }
   return count ?? 0;
+}
+
+/** Marque lues les notifications cloche `new_message` d'une conversation ouverte. */
+export async function markConversationMessageNotificationsRead(
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("in_app_notifications")
+    .update({ read: true })
+    .eq("user_id", userId)
+    .eq("kind", "new_message")
+    .eq("read", false)
+    .filter("payload->>conversation_id", "eq", conversationId);
+  if (error) {
+    console.warn("[inAppNotifications] mark conversation message notifs read", error.message);
+    return;
+  }
+  void syncNativeIconBadge(userId);
+  dispatchInAppNotificationsRefresh();
+}
+
+type NewMessageBellInput = {
+  recipientUserId: string;
+  messageId: string;
+  conversationId: string;
+  senderId: string;
+  createdAt?: string | null;
+  bodyPreview?: string | null;
+};
+
+/** Upsert idempotent cloche `new_message` (fallback si trigger DB absent). */
+export async function ensureNewMessageBellNotification(input: NewMessageBellInput): Promise<void> {
+  const { recipientUserId, messageId, conversationId, senderId } = input;
+  if (!recipientUserId || !messageId || !conversationId || !senderId) return;
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("first_name, main_photo_url, portrait_url, avatar_url")
+    .eq("id", senderId)
+    .maybeSingle();
+
+  const actorName =
+    typeof profile?.first_name === "string" && profile.first_name.trim()
+      ? profile.first_name.trim()
+      : "Quelqu'un";
+  const actorAvatar =
+    (typeof profile?.main_photo_url === "string" && profile.main_photo_url.trim()) ||
+    (typeof profile?.portrait_url === "string" && profile.portrait_url.trim()) ||
+    (typeof profile?.avatar_url === "string" && profile.avatar_url.trim()) ||
+    "";
+
+  const preview = input.bodyPreview?.trim().slice(0, 120) ?? "";
+
+  const { error } = await supabase.rpc("splove_upsert_notification", {
+    p_user_id: recipientUserId,
+    p_kind: "new_message",
+    p_dedupe_key: `new_message:${messageId}`,
+    p_payload: {
+      route: `/chat/${conversationId}`,
+      conversation_id: conversationId,
+      message_id: messageId,
+      sender_user_id: senderId,
+      recipient_user_id: recipientUserId,
+      actor_id: senderId,
+      actor_name: actorName,
+      actor_avatar: actorAvatar,
+      message_preview: preview,
+      ...(input.createdAt ? { event_at: input.createdAt } : {}),
+    },
+    p_exempt_daily_cap: true,
+  });
+
+  if (error) {
+    console.warn("[inAppNotifications] ensure new_message", error.message);
+    return;
+  }
+
+  dispatchInAppNotificationsRefresh();
 }

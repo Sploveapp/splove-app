@@ -4,18 +4,38 @@ import { useTranslation } from "../../i18n/useTranslation";
 export type EmptyDiscoverStateProps = {
   onRefresh: () => void;
   /** Géolocalisation du compte manquante : message orienté action (profil). */
-  variant?: "default" | "viewer_geo";
+  variant?: "default" | "viewer_geo" | "destination";
+  destinationCity?: string;
 };
 
 /** État vide lorsque plus aucun profil n’est disponible dans la pile Discover. */
-export function EmptyDiscoverState({ onRefresh, variant = "default" }: EmptyDiscoverStateProps) {
+export function EmptyDiscoverState({
+  onRefresh,
+  variant = "default",
+  destinationCity = "",
+}: EmptyDiscoverStateProps) {
   const { t } = useTranslation();
   const titleKey =
-    variant === "viewer_geo" ? "discover.viewerGeoEmptyTitle" : "discover.emptyAliveTitle";
+    variant === "viewer_geo"
+      ? "discover.viewerGeoEmptyTitle"
+      : variant === "destination"
+        ? "discover.emptyAliveDestinationTitle"
+        : "discover.emptyAliveTitle";
   const textKey =
-    variant === "viewer_geo" ? "discover.viewerGeoEmptyText" : "discover.emptyAliveText";
+    variant === "viewer_geo"
+      ? "discover.viewerGeoEmptyText"
+      : variant === "destination"
+        ? "discover.emptyAliveDestinationText"
+        : "discover.emptyAliveText";
   const tipKey =
-    variant === "viewer_geo" ? "discover.viewerGeoEmptyTip" : "discover.emptyAliveTip";
+    variant === "viewer_geo"
+      ? "discover.viewerGeoEmptyTip"
+      : variant === "destination"
+        ? "discover.emptyAliveDestinationTip"
+        : "discover.emptyAliveTip";
+  const buttonKey =
+    variant === "destination" ? "discover.emptyAliveDestinationButton" : "discover.emptyAliveButton";
+  const city = destinationCity.trim() || "";
 
   return (
     <div
@@ -32,7 +52,7 @@ export function EmptyDiscoverState({ onRefresh, variant = "default" }: EmptyDisc
       </div>
       <p className="mt-5 text-[1.05rem] font-bold leading-snug text-app-text">{t(titleKey)}</p>
       <p className="mx-auto mt-2 max-w-[22rem] text-sm leading-relaxed text-app-muted">
-        {t(textKey)}
+        {t(textKey, { city })}
       </p>
       <button
         type="button"
@@ -40,7 +60,7 @@ export function EmptyDiscoverState({ onRefresh, variant = "default" }: EmptyDisc
         className="mx-auto mt-6 block w-full max-w-[17rem] rounded-2xl px-4 py-3.5 text-[15px] font-bold shadow-md transition hover:opacity-95 active:scale-[0.99]"
         style={{ background: BRAND_BG, color: TEXT_ON_BRAND }}
       >
-        {t("discover.emptyAliveButton")}
+        {t(buttonKey)}
       </button>
       <p className="mx-auto mt-4 max-w-[22rem] text-[12px] leading-relaxed text-app-muted">
         {t(tipKey)}

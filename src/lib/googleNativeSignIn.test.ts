@@ -66,6 +66,11 @@ vi.mock("./googleOAuthFlow", () => ({
   GOOGLE_OAUTH_USER_ERROR_MSG: "Connexion Google impossible. Réessaie.",
 }));
 
+vi.mock("./androidGoogleOAuthMask", () => ({
+  showAndroidGoogleOAuthMask: vi.fn().mockResolvedValue(undefined),
+  hideAndroidGoogleOAuthMask: vi.fn().mockResolvedValue(undefined),
+}));
+
 import {
   initGoogleNativeSignIn,
   isAndroidGoogleNativeEnabled,
@@ -168,6 +173,10 @@ describe("googleNativeSignIn", () => {
     const { error } = await signInWithGoogleNativeAndroid();
 
     expect(error).toBeNull();
+    expect(loginMock).toHaveBeenCalledWith({
+      provider: "google",
+      options: { forcePrompt: true },
+    });
     expect(signInWithIdTokenMock).toHaveBeenCalledWith({
       provider: "google",
       token: "fake-google-id-token",

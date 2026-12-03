@@ -1,0 +1,5 @@
+-- Ne pas exécuter ce fichier pour « revenir en arrière ».
+-- Rendre INSERT, UPDATE, DELETE ou TRUNCATE à anon ou authenticated
+-- rouvrirait le trou constaté par le contrôle A3.
+-- La migration 156 ne retire pas SELECT et ne modifie aucune ligne :
+-- il n'y a rien à restaurer pour les lectures ni pour les achats service_role.

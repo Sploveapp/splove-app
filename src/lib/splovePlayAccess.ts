@@ -40,7 +40,7 @@ export async function resolveSplovePlayTrialQuota(
   return null;
 }
 
-/** Résout les droits Play premium via SPLove+ / Pack Play existants. */
+/** Résout les droits Play premium via SPLove+ ou l’entitlement `play`. */
 export async function resolveSplovePlayAccess(userId: string | null | undefined): Promise<SplovePlayAccess> {
   if (!userId) return LOCKED_ACCESS;
 
@@ -53,6 +53,17 @@ export async function resolveSplovePlayAccess(userId: string | null | undefined)
       canReadReceivedPlays: true,
       viaSplovePlus: true,
       viaPlayPack: false,
+      trialQuotaRemaining,
+    };
+  }
+
+  const playEntitled = await userHasFeature(FeatureKey.play);
+  if (playEntitled) {
+    return {
+      canSendPremiumPlays: true,
+      canReadReceivedPlays: true,
+      viaSplovePlus: false,
+      viaPlayPack: true,
       trialQuotaRemaining,
     };
   }

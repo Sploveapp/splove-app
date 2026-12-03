@@ -133,7 +133,7 @@ export function RealLifeSessionPanel({
           </label>
           <textarea
             id="rl-feedback"
-            className="mt-1 w-full rounded-xl border border-app-border bg-app-bg px-3 py-2 text-[13px] text-app-text placeholder:text-app-muted"
+            className="mt-1 w-full rounded-xl border border-app-border bg-app-bg px-3 py-2 text-base text-app-text placeholder:text-app-muted"
             rows={2}
             maxLength={FEEDBACK_MAX}
             value={feedbackDraft}

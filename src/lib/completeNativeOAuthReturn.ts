@@ -26,6 +26,10 @@ export async function completeNativeOAuthReturn(deepLinkUrl: string): Promise<bo
     urlLength: trimmedUrl.length,
     hasCode: trimmedUrl.includes("code="),
   });
+  console.log("[OAUTH_TS] complete_native_oauth_return_start", {
+    url: trimmedUrl.slice(0, 512),
+    hasCode: trimmedUrl.includes("code="),
+  });
   if (!isNativeCapacitorApp()) return false;
   if (nativeOAuthReturnInFlight) {
     console.log("NATIVE_OAUTH_RETURN_SKIP", "in_flight");
@@ -38,9 +42,17 @@ export async function completeNativeOAuthReturn(deepLinkUrl: string): Promise<bo
 
     if (!sessionOutcome.ok) {
       console.log("GOOGLE_SIGNIN_ERROR");
+      console.log("[OAUTH_TS] complete_native_oauth_return_failed", {
+        method: sessionOutcome.method,
+        error: sessionOutcome.error,
+      });
       abortGoogleSignInFlow();
       return false;
     }
+
+    console.log("[OAUTH_TS] complete_native_oauth_return_session_ok", {
+      method: sessionOutcome.method,
+    });
 
     const synced = await requestAuthSessionSync();
     if (!synced) {
@@ -65,7 +77,12 @@ export async function completeNativeOAuthReturn(deepLinkUrl: string): Promise<bo
 
     console.log("SESSION_CONFIRMED", { userId: sessionVerify.userId });
     clearOAuthCallbackUrl();
-    return await completePostGoogleAuth(sessionVerify.userId!, "native_oauth_return");
+    const routed = await completePostGoogleAuth(sessionVerify.userId!, "native_oauth_return");
+    console.log("[OAUTH_TS] complete_native_oauth_return_navigation", {
+      routed,
+      hash: typeof window !== "undefined" ? window.location.hash : null,
+    });
+    return routed;
   } catch (e) {
     console.log("GOOGLE_SIGNIN_ERROR");
     if (import.meta.env.DEV) {

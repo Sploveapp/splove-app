@@ -8,6 +8,10 @@ import { GOOGLE_OAUTH_USER_ERROR_MSG } from "./googleOAuthFlow";
 import { abortGoogleSignInFlow, completePostGoogleAuth } from "./postGoogleAuthComplete";
 import { scrubOAuthTokensFromNativeWindow } from "./scrubOAuthUrlFromWindow";
 import { isNativeCapacitorApp } from "./authRedirect";
+import {
+  hideAndroidGoogleOAuthMask,
+  showAndroidGoogleOAuthMask,
+} from "./androidGoogleOAuthMask";
 
 let initStarted = false;
 let initDone = false;
@@ -276,15 +280,16 @@ export async function signInWithGoogleNativeAndroid(): Promise<{ error: Error | 
   logAndroidGoogleDiag("GOOGLE_NATIVE_START");
 
   scrubOAuthTokensFromNativeWindow("#/auth");
-
-  if (!hasGoogleNativeAndroidEnv) {
-    const msg =
-      "VITE_GOOGLE_WEB_CLIENT_ID manquant dans la build Android. Ajoute le Client ID Web Google Cloud puis rebuild.";
-    console.log("GOOGLE_NATIVE_ERROR", { phase: "env", message: msg });
-    return { error: new Error(msg) };
-  }
+  await showAndroidGoogleOAuthMask();
 
   try {
+    if (!hasGoogleNativeAndroidEnv) {
+      const msg =
+        "VITE_GOOGLE_WEB_CLIENT_ID manquant dans la build Android. Ajoute le Client ID Web Google Cloud puis rebuild.";
+      console.log("GOOGLE_NATIVE_ERROR", { phase: "env", message: msg });
+      return { error: new Error(msg) };
+    }
+
     await initGoogleNativeSignIn();
     if (!isGoogleNativeSignInReady()) {
       const msg =
@@ -293,10 +298,12 @@ export async function signInWithGoogleNativeAndroid(): Promise<{ error: Error | 
       return { error: new Error(msg) };
     }
 
+    // Pas de scopes explicites : le plugin Android les refuse si MainActivity
+    // n’est pas ModifiedMainActivityForSocialLoginPlugin, et il demande déjà
+    // email, profile et openid. Le flux iOS conserve ses scopes.
     const loginResult = await SocialLogin.login({
       provider: "google",
       options: {
-        scopes: ["email", "profile"],
         forcePrompt: true,
       },
     });
@@ -324,5 +331,7 @@ export async function signInWithGoogleNativeAndroid(): Promise<{ error: Error | 
     const err = extractNativeError(e);
     console.log("GOOGLE_NATIVE_ERROR", { phase: "login", ...err });
     return failNativeGoogleSignIn(`${err.code}: ${err.message}`);
+  } finally {
+    await hideAndroidGoogleOAuthMask();
   }
 }

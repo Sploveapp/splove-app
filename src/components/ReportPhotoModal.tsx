@@ -5,6 +5,7 @@ import {
   type PhotoReportReasonValue,
 } from "../constants/photoReports";
 import { createPhotoReport } from "../services/photoReports.service";
+import { REPORT_SUBMIT_FAILED_MESSAGE } from "../services/reportSubmitError";
 import {
   APP_BORDER,
   APP_CARD,
@@ -55,20 +56,30 @@ export function ReportPhotoModal({
     if (!reason) return;
     setError(null);
     setLoading(true);
-    const { error: err } = await createPhotoReport({
-      reporterUserId,
-      reportedUserId,
-      photoSlot,
-      reason: reason as PhotoReportReasonValue,
-      comment: comment.trim() || null,
-    });
-    setLoading(false);
-    if (err) {
-      setError(err.message);
-      return;
+    try {
+      const { error: err } = await createPhotoReport({
+        reporterUserId,
+        reportedUserId,
+        photoSlot,
+        reason: reason as PhotoReportReasonValue,
+        comment: comment.trim() || null,
+      });
+      if (err) {
+        setError(err.message);
+        return;
+      }
+      setSubmitted(true);
+      onSubmitted?.();
+    } catch (e) {
+      console.error("[SPLove report]", {
+        kind: "photo",
+        reason: "unexpected",
+        name: e instanceof Error ? e.name : "unknown",
+      });
+      setError(REPORT_SUBMIT_FAILED_MESSAGE);
+    } finally {
+      setLoading(false);
     }
-    setSubmitted(true);
-    onSubmitted?.();
   }
 
   if (submitted) {

@@ -48,6 +48,7 @@ Deno.serve(async (req) => {
 
   let transactionId: string;
   try {
+    const renderStartedAt = performance.now();
     const verification = await fetch(verifierUrl, {
       method: "POST",
       headers: {
@@ -58,6 +59,8 @@ Deno.serve(async (req) => {
       redirect: "error",
       signal: AbortSignal.timeout(75_000),
     });
+
+    console.info("[apple-undo] render_ms", Math.round(performance.now() - renderStartedAt));
 
     if (!verification.ok) {
       console.warn("[apple-undo] verifier HTTP status", verification.status);
@@ -93,11 +96,14 @@ Deno.serve(async (req) => {
     return Response.json({ error: "apple_verification_failed" }, { status: 422 });
   }
 
+  const creditStartedAt = performance.now();
   const { data: granted, error } = await createClient(url, serviceKey)
     .rpc("splove_grant_apple_undo_sandbox", {
       p_user_id: userId,
       p_transaction_id: transactionId,
     });
+
+  console.info("[apple-undo] credit_ms", Math.round(performance.now() - creditStartedAt));
 
   if (error || typeof granted !== "boolean") {
     return Response.json({ error: "credit_failed" }, { status: 500 });

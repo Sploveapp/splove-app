@@ -10,6 +10,7 @@ import {
   respondSecondChanceRequest,
   type SecondChanceRequestRow,
 } from "../services/secondChance.service";
+import { CoupFrancBadge } from "../components/coupFranc/CoupFrancBadge";
 function getAgeFromBirthDate(birthDate: string | null | undefined): number | null {
   if (!birthDate) return null;
   const birth = new Date(birthDate);
@@ -184,7 +185,10 @@ export default function SecondChanceDecision() {
   return (
     <main className="mx-auto max-w-lg flex-1 px-4 pb-8 pt-6">
       <h1 className="text-center text-lg font-semibold text-app-text">{t("second_chance_received_title")}</h1>
-      <p className="mt-1 text-center text-[12px] text-app-muted">{t("second_chance_received_sub")}</p>
+      <div className="mt-2 flex justify-center">
+        <CoupFrancBadge label={t("coup_franc.badge")} />
+      </div>
+      <p className="mt-2 text-center text-[12px] text-app-muted">{t("second_chance_received_sub")}</p>
 
       <div className="mt-8 flex flex-col items-center">
         {displayUrl ? (

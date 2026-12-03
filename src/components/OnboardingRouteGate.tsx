@@ -5,6 +5,7 @@ import { logBootDecision, resolveBootRoute } from "../lib/bootRouteDecision";
 import { logOAuthLoaderDiag } from "../lib/oauthLoaderDiag";
 import { logOAuthRedirectDestination } from "../lib/oauthSessionRecoveryDiag";
 import Onboarding from "../pages/Onboarding";
+import { ProfileReadRetry } from "./AuthBootstrapError";
 import { SplashScreen } from "./SplashScreen";
 
 /**
@@ -27,6 +28,10 @@ export function OnboardingRouteGate() {
     });
   }
 
+  if (decision.status === "retry") {
+    return <ProfileReadRetry />;
+  }
+
   if (decision.status === "loading") {
     logOAuthLoaderDiag("ReactGuard/OnboardingRouteGate", "splash (profile bootstrap)", {
       authLoading: auth.isLoading,
@@ -44,6 +49,10 @@ export function OnboardingRouteGate() {
       decisionReason: decision.reason,
     });
     return <Navigate to="/move" replace />;
+  }
+
+  if (decision.status === "ready" && decision.route === "/account-settings") {
+    return <Navigate to="/account-settings" replace />;
   }
 
   if (decision.status === "ready" && decision.route === "/auth") {

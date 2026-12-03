@@ -81,6 +81,41 @@ export function SploveDiscreetIcon(props: SploveIconProps = {}) {
   );
 }
 
+/** Move Visible — œil ouvert avec cœur pupille (Mode discret : état visible). */
+export function SploveMoveVisibleEyeIcon(props: SploveIconProps = {}) {
+  const heartColor = props.color ?? "currentColor";
+  return (
+    <SploveIconShell {...props}>
+      <path d="M3.5 12c2.1-3.8 5.4-5.8 8.5-5.8s6.4 2 8.5 5.8" />
+      <path d="M20.5 12c-2.1 3.8-5.4 5.8-8.5 5.8s-6.4-2-8.5-5.8" />
+      <circle cx="12" cy="12" r="3.15" />
+      <path
+        d="M12 12.35c-.72-.55-1.45-.85-1.45-1.45 0-.45.35-.75.75-.75.28 0 .52.14.65.35.13-.21.37-.35.65-.35.4 0 .75.3.75.75 0 .6-.73.9-1.45 1.45z"
+        fill={heartColor}
+        stroke="none"
+      />
+    </SploveIconShell>
+  );
+}
+
+/** Move Discret — œil barré avec cœur pupille (Mode discret : état discret). */
+export function SploveMoveDiscreetEyeIcon(props: SploveIconProps = {}) {
+  const heartColor = props.color ?? "currentColor";
+  return (
+    <SploveIconShell {...props}>
+      <path d="M3.5 12c2.1-3.8 5.4-5.8 8.5-5.8s6.4 2 8.5 5.8" />
+      <path d="M20.5 12c-2.1 3.8-5.4 5.8-8.5 5.8s-6.4-2-8.5-5.8" />
+      <circle cx="12" cy="12" r="3.15" />
+      <path
+        d="M12 12.35c-.72-.55-1.45-.85-1.45-1.45 0-.45.35-.75.75-.75.28 0 .52.14.65.35.13-.21.37-.35.65-.35.4 0 .75.3.75.75 0 .6-.73.9-1.45 1.45z"
+        fill={heartColor}
+        stroke="none"
+      />
+      <path d="M4.5 4.5 L19.5 19.5" />
+    </SploveIconShell>
+  );
+}
+
 /** Priorité rencontre — éclair outline dynamique. */
 export function SploveLightningIcon(props: SploveIconProps = {}) {
   return (
@@ -96,6 +131,29 @@ export function SplovePinIcon(props: SploveIconProps = {}) {
     <SploveIconShell {...props}>
       <path d="M12 21.5s7-6.5 7-11.5 a7 7 0 1 0 -14 0 c0 5 7 11.5 7 11.5 Z" />
       <circle cx="12" cy="10" r="2.4" />
+    </SploveIconShell>
+  );
+}
+
+/** Destination — pin de départ, trajectoire courbe pointillée, avion papier (style SPLove+). */
+export function SploveDestinationIcon(props: SploveIconProps = {}) {
+  const dotColor = props.color ?? "currentColor";
+  return (
+    <SploveIconShell {...props}>
+      {/* Pin — point de départ */}
+      <path d="M5.6 13.1s4-3.6 4-7a4 4 0 1 0-8 0c0 3.4 4 7 4 7Z" />
+      <circle cx="5.6" cy="8.4" r="1.25" fill={dotColor} stroke="none" />
+      {/* Trajectoire — arc plein puis pointillés */}
+      <path d="M5.6 13.1 C4.4 14.8 4.9 16.6 7.2 17.2" />
+      <path
+        d="M7.2 17.2 C9.8 18 12.2 16.2 14.1 14.4"
+        strokeDasharray="2.1 2.1"
+      />
+      {/* Avion papier — plis géométriques */}
+      <path d="M14.1 14.4 L20.4 6.2" />
+      <path d="M14.1 14.4 L17.1 11.2 L20.4 6.2" />
+      <path d="M17.1 11.2 L20.8 9.1" />
+      <path d="M20.4 6.2 L20.8 9.1" />
     </SploveIconShell>
   );
 }

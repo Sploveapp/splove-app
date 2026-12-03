@@ -1,24 +1,36 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { legalDocuments, formatLegalDocumentVersionLine } from "../constants/legalDocuments";
+import { resolveLegalDocumentContentLanguage } from "../lib/legalDocumentLanguage";
 import { useTranslation } from "../i18n/useTranslation";
 
 export default function LegalCGU() {
   const navigate = useNavigate();
   const { t, language } = useTranslation();
 
-  const lastUpdated = "07/05/2026";
+  const contentLanguage = resolveLegalDocumentContentLanguage(language);
+  const versionLine = formatLegalDocumentVersionLine(
+    legalDocuments.termsVersion,
+    legalDocuments.termsUpdatedAt,
+    language,
+  );
   const title = language === "fr" ? "Conditions générales d’utilisation (CGU)" : "Terms of Use";
 
-  const sections = useMemo(() => {
-    if (language === "fr") {
-      return [
+  const frenchSections = useMemo(
+    () => [
         {
           h: "Objet du service SPLove",
           p: [
             "SPLove est une application qui aide des personnes majeures à se rencontrer autour d’activités sportives, via un système de profils, de matchs et de propositions d’activité.",
           ],
         },
-        { h: "Conditions d’accès", p: ["SPLove est réservé aux personnes âgées d’au moins 18 ans."] },
+        {
+          h: "Conditions d’accès",
+          p: [
+            "SPLove est réservé aux personnes âgées d’au moins 18 ans.",
+            "Toute fausse déclaration concernant l’âge de l’utilisateur peut entraîner la suspension ou la suppression immédiate du compte.",
+          ],
+        },
         {
           h: "Création de compte",
           p: [
@@ -32,6 +44,19 @@ export default function LegalCGU() {
         {
           h: "Photos et profil réel",
           p: ["Les photos et informations de profil doivent représenter l’utilisateur de manière authentique. Les usurpations d’identité et faux profils sont interdits."],
+        },
+        {
+          h: "Droit à l’image et contenus publiés",
+          p: [
+            "L’utilisateur déclare disposer des droits et autorisations nécessaires sur les photographies, textes et autres contenus qu’il publie sur SPLove. Il garantit notamment que ces contenus ne portent pas atteinte aux droits d’un tiers, à sa vie privée ou à son droit à l’image.",
+            "En publiant un contenu, l’utilisateur autorise SPLove, à titre non exclusif et uniquement pour les besoins du fonctionnement du service, à l’héberger, le stocker, le reproduire techniquement et l’afficher aux autres utilisateurs selon les paramètres et fonctionnalités de l’application. Cette autorisation prend fin lorsque le contenu ou le compte est supprimé, sous réserve des délais techniques de sauvegarde et des obligations légales applicables.",
+          ],
+        },
+        {
+          h: "Protection des contenus et de la vie privée",
+          p: [
+            "Il est interdit de copier, enregistrer, publier, transmettre ou diffuser en dehors de SPLove les photographies, messages, informations personnelles ou captures d’écran concernant un autre utilisateur sans son autorisation, notamment à des fins de harcèlement, de moquerie, de dénonciation publique ou d’exploitation commerciale.",
+          ],
         },
         {
           h: "Règles de comportement",
@@ -60,20 +85,40 @@ export default function LegalCGU() {
         {
           h: "Abonnements et fonctionnalités premium",
           p: [
-            "Certaines fonctionnalités de SPLove peuvent être proposées gratuitement, temporairement ou sous forme d'abonnements ou d'achats intégrés. Les fonctionnalités concernées, leurs conditions d'accès et, le cas échéant, leurs tarifs sont indiqués directement dans l'application. Les paiements sont gérés par les plateformes de distribution (App Store et, le cas échéant, Google Play).",
+            "Certaines fonctionnalités de SPLove peuvent être proposées gratuitement, temporairement, sous forme d’abonnement ou d’achat intégré. Les fonctionnalités concernées, leur prix, leur durée et leurs conditions d’accès sont présentés dans l’application avant tout achat.",
+            "Lorsqu’un abonnement est souscrit par l’intermédiaire de l’App Store ou de Google Play, son paiement, son renouvellement, sa résiliation et, le cas échéant, son remboursement sont gérés conformément aux conditions de la plateforme concernée.",
+            "Sauf indication contraire affichée lors de la souscription, un abonnement peut être renouvelé automatiquement. L’utilisateur doit gérer ou résilier son abonnement depuis les réglages de son compte App Store ou Google Play dans les délais indiqués par la plateforme.",
+            "La suppression du compte SPLove ne résilie pas automatiquement un abonnement géré par Apple ou Google. L’utilisateur doit également procéder à sa résiliation depuis la plateforme de paiement concernée.",
           ],
         },
         { h: "Absence de garantie de rencontre", p: ["SPLove ne garantit pas l’obtention de matchs, de réponses, ni la réalisation effective d’une rencontre."] },
         {
           h: "Sécurité lors des rencontres physiques",
           p: [
-            "En cas de rencontre physique, l’utilisateur est invité à privilégier un lieu public, informer un proche, et adopter toute mesure de prudence. SPLove ne peut se substituer au jugement et à la vigilance des utilisateurs.",
+            "SPLove facilite une mise en relation, mais n’organise pas les rencontres physiques et ne peut se substituer au jugement ou à la vigilance des utilisateurs.",
+            "Lors d’une première rencontre, l’utilisateur est invité à choisir un lieu public, informer un proche, conserver son propre moyen de transport, ne pas communiquer immédiatement d’informations sensibles et interrompre la rencontre en cas de malaise ou de comportement inquiétant.",
+            "SPLove ne procède pas nécessairement à une vérification systématique de l’identité, des déclarations ou des antécédents de chaque utilisateur. Les outils de signalement, de blocage ou de vérification éventuellement proposés constituent des mesures complémentaires et non une garantie absolue.",
+          ],
+        },
+        {
+          h: "Signalement et modération",
+          p: [
+            "Tout utilisateur peut signaler un profil, un message, un contenu ou un comportement qu’il estime contraire aux présentes CGU ou susceptible de compromettre la sécurité d’un utilisateur.",
+            "SPLove peut examiner les signalements et prendre toute mesure proportionnée jugée nécessaire, notamment masquer un contenu, limiter certaines fonctionnalités, suspendre un compte ou supprimer définitivement un compte.",
+            "Le dépôt d’un signalement ne garantit pas automatiquement une sanction. SPLove se réserve la possibilité de ne pas communiquer le détail de ses méthodes de modération lorsque cela est nécessaire à la sécurité du service ou à la protection des utilisateurs.",
           ],
         },
         {
           h: "Suspension ou suppression de compte",
           p: [
-            "SPLove peut suspendre ou supprimer un compte en cas de non-respect des présentes CGU, de signalements sérieux, ou pour des raisons de sécurité et de conformité.",
+            "SPLove peut limiter l’accès à certaines fonctionnalités, suspendre temporairement ou supprimer définitivement un compte en cas de non-respect des présentes CGU, de fausse déclaration, de faux profil, d’usurpation d’identité, de comportement dangereux, de signalements sérieux ou répétés, de fraude, de tentative de contournement des dispositifs de sécurité ou pour toute autre raison légitime liée à la sécurité et à la conformité du service.",
+            "Lorsque les circonstances le permettent, SPLove peut informer l’utilisateur de la mesure prise. En cas de risque immédiat, de fraude, de contenu manifestement illicite ou de menace pour la sécurité d’autrui, une mesure peut être appliquée sans préavis.",
+          ],
+        },
+        {
+          h: "Comptes inactifs",
+          p: [
+            "SPLove peut contacter les utilisateurs dont le compte est resté inactif pendant une durée prolongée et, lorsque cela est justifié, procéder à sa suppression ou à l’anonymisation de certaines données, sous réserve des obligations légales et des informations prévues dans la Politique de confidentialité.",
           ],
         },
         {
@@ -85,24 +130,37 @@ export default function LegalCGU() {
         {
           h: "Limitation de responsabilité",
           p: [
-            "SPLove met à disposition une plateforme de mise en relation entre utilisateurs. SPLove ne peut être tenue responsable des interactions entre utilisateurs, ni des dommages résultant d’une utilisation non conforme ou d’un comportement d’un tiers.",
+            "SPLove fournit une plateforme de mise en relation entre utilisateurs autour du sport et des activités. SPLove n’est pas partie aux échanges, aux propositions d’activité ou aux rencontres organisées entre utilisateurs.",
+            "SPLove ne garantit ni l’identité, ni les intentions, ni le comportement, ni la disponibilité, ni l’exactitude de l’ensemble des déclarations d’un utilisateur. SPLove ne garantit pas non plus l’obtention de matchs, de réponses ou la réalisation effective d’une rencontre.",
+            "Chaque utilisateur reste responsable de son comportement, de ses échanges, des informations qu’il communique et des précautions prises avant et pendant une rencontre.",
+            "Aucune disposition des présentes CGU ne doit toutefois être interprétée comme excluant une responsabilité qui ne pourrait légalement être exclue ou limitée.",
           ],
         },
         {
           h: "Protection des données",
           p: [
-            "Le traitement des données personnelles est régi par la Politique de confidentialité de SPLove, accessible depuis l'application.",
+            "Le traitement des données personnelles est régi par la Politique de confidentialité de SPLove, accessible depuis l’application.",
+          ],
+        },
+        {
+          h: "Modification des CGU",
+          p: [
+            "SPLove peut modifier les présentes CGU afin de tenir compte de l’évolution du service, de ses fonctionnalités, de ses règles de sécurité ou des exigences légales et réglementaires.",
+            "En cas de modification importante, les utilisateurs seront informés dans l’application ou par tout autre moyen approprié. La date de dernière mise à jour sera modifiée en conséquence. Lorsque cela est nécessaire, l’utilisateur devra prendre connaissance ou accepter la nouvelle version avant de poursuivre l’utilisation du service.",
           ],
         },
         { h: "Loi applicable", p: ["Les présentes CGU sont régies par le droit français."] },
         {
           h: "Contact support",
-          p: ["Pour toute question concernant les présentes Conditions Générales d'Utilisation, vous pouvez nous contacter à l'adresse suivante : contact@sploveapp.com."],
+          p: ["Pour toute question concernant les présentes Conditions Générales d’Utilisation, vous pouvez nous contacter à l’adresse suivante : contact@sploveapp.com."],
         },
-      ];
-    }
+      ],
+    [],
+  );
 
-    return [
+  /** Brouillon EN — conservé pour relecture future, non affiché tant que LEGAL_DOCUMENTS_ENGLISH_AVAILABLE est false. */
+  const englishSectionsDraft = useMemo(
+    () => [
       {
         h: "Purpose of the SPLove service",
         p: ["SPLove is an app designed to help adults meet through sports activities, via profiles, matches, and activity proposals."],
@@ -122,8 +180,11 @@ export default function LegalCGU() {
       { h: "Limitation of liability", p: ["SPLove provides a platform and cannot be held liable for user-to-user interactions or damages caused by misuse or third-party behavior."] },
       { h: "Governing law", p: ["These Terms are governed by French law."] },
       { h: "Support contact", p: ["Support: replace with SPLove’s official email (e.g. contact@sploveapp.com)."] },
-    ];
-  }, [language]);
+    ],
+    [],
+  );
+
+  const sections = contentLanguage === "fr" ? frenchSections : englishSectionsDraft;
 
   return (
     <div className="min-h-screen bg-app-bg text-app-text">
@@ -147,9 +208,7 @@ export default function LegalCGU() {
         <div className="rounded-2xl border border-app-border bg-app-card/70 p-4 sm:p-6">
           <div className="space-y-1">
             <h1 className="text-lg font-bold">{title}</h1>
-            <p className="text-xs text-app-muted">
-              {language === "fr" ? "Dernière mise à jour" : "Last updated"} : {lastUpdated}
-            </p>
+            <p className="text-xs text-app-muted">{versionLine}</p>
           </div>
 
           <div className="mt-4 max-h-[70vh] space-y-5 overflow-auto pr-1">

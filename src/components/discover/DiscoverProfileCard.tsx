@@ -12,11 +12,9 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BRAND_BG, TEXT_ON_BRAND } from "../../constants/theme";
-import {
-  IconBanSoft,
-  IconHeartFilled,
-  IconPass,
-} from "../ui/Icon";
+import { IconHeartFilled, IconPass } from "../ui/Icon";
+import { DiscoverProfileOverflowMenu, type CoupFrancTapDebug } from "./DiscoverProfileOverflowMenu";
+import type { CoupFrancMenuState } from "../../lib/coupFrancAccess";
 import { DiscoverSportLevelRow } from "./DiscoverSportLevelDots";
 import {
   softAreaHint,
@@ -29,36 +27,29 @@ import {
 import { useTranslation } from "../../i18n/useTranslation";
 import { formatHeightCmForDisplay } from "../../lib/profileHeightCm";
 import { formatCityDisplay } from "../../lib/formatCityDisplay";
-import { BLOCK_PROFILE_LINK_LABEL, REPORT_LINK_LABEL } from "../../constants/copy";
+import { formatProfilePublicCityLabel } from "../../lib/travelLocationDisplay";
+import { REPORT_LINK_LABEL } from "../../constants/copy";
 import { logPhotoDebug } from "../../hooks/useProfilePhotoDisplaySrc";
 import { classifyImgSrcForIosDebug, logPhotoIosDebug } from "../../lib/photoIosDebug";
 import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../../lib/photoTraceLog";
 import { SplovePlayHeartPicker } from "./SplovePlayHeartPicker";
 import { SplovePlayIntroModal } from "./SplovePlayIntroModal";
 import { SplovePlayUpsellSheet } from "./SplovePlayUpsellSheet";
-import type { SplovePlayAccess } from "../../lib/splovePlayAccess";
+import {
+  DISCOVER_SWIPE_COMMIT_PX,
+  DISCOVER_TAP_MAX_PX,
+} from "../../lib/discoverSwipeGesture";
+import { canSelectSplovePlay, type SplovePlayAccess } from "../../lib/splovePlayAccess";
 import type { SplovePlayType } from "../../lib/splovePlay";
 import { useAuth } from "../../contexts/AuthContext";
-import {
-  hasDismissedSplovePlayIntro,
-  markSplovePlayIntroDismissed,
-} from "../../lib/splovePlayIntroStorage";
-import {
-  SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
-  SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
-  SPLOVE_NATIVE_BOTTOM_NAV_CONTENT_HEIGHT_VAR,
-} from "../../constants/appBottomNavLayout";
-
-/** Marge visuelle entre sports/description et la barre d’onglets sur Move. */
-const MOVE_CARD_PROFILE_NAV_VISUAL_GAP_PX = 28;
-
-/** Clearance basse scroll carte Move : barre native (si iOS) + hauteur mesurée + marge visuelle. */
-const MOVE_CARD_SCROLL_PADDING_BOTTOM = `calc(var(${SPLOVE_NATIVE_BOTTOM_NAV_CONTENT_HEIGHT_VAR}, 0px) + var(${SPLOVE_BOTTOM_NAV_HEIGHT_VAR}, ${SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK}) + ${MOVE_CARD_PROFILE_NAV_VISUAL_GAP_PX}px)`;
-
+import { markSplovePlayIntroDismissed } from "../../lib/splovePlayIntroStorage";
+import type { MoveGalleryPhotoSlot } from "../../hooks/useMoveProfilePhotosFromRefs";
 export type DiscoverProfileCardModel = {
   id: string;
   first_name: string | null;
   city?: string | null;
+  travel_location_enabled?: boolean | null;
+  travel_city?: string | null;
   birth_date?: string | null;
   intent?: string | null;
   sport_phrase?: string | null;
@@ -68,6 +59,9 @@ export type DiscoverProfileCardModel = {
   fullbody_url?: string | null;
   avatar_url?: string | null;
   main_photo_url?: string | null;
+  photo_3_url?: string | null;
+  photo_4_url?: string | null;
+  photo_5_url?: string | null;
   profile_sports?: { level?: string | null; sports: { label: string | null; slug?: string | null } | null }[];
   distanceKm?: number | null;
   /** Clés vivantes — alignées sur Discover.tsx */
@@ -90,6 +84,8 @@ export type DiscoverProfileCardProps = {
   viewerCity: string | null;
   mySportMatchKeys: Set<string>;
   photoUrl: string;
+  /** Galerie Move (2–5 photos) — carousel indépendant du swipe profil. */
+  galleryPhotos?: MoveGalleryPhotoSlot[];
   /** Résolution photo en cours — évite le placeholder « sans photo » prématuré. */
   photoPending?: boolean;
   /** Badge intention (ex. « Aller plus loin ») — uniquement sur profils tiers. */
@@ -103,6 +99,8 @@ export type DiscoverProfileCardProps = {
   onSwipeZonePointerMove: (e: PointerEvent<HTMLDivElement>) => void;
   onSwipeZonePointerUp: (e: PointerEvent<HTMLDivElement>) => void;
   onSwipeZonePointerCancel: (e: PointerEvent<HTMLDivElement>) => void;
+  /** Réinitialise le tracking swipe parent quand la zone photo consomme le geste. */
+  onConsumeSwipeGesture?: () => void;
   onOpenDetail: () => void;
   onBlock: (id: string) => void | Promise<void>;
   onReportPhoto: () => void;
@@ -114,6 +112,10 @@ export type DiscoverProfileCardProps = {
   onPhotoError?: ReactEventHandler<HTMLImageElement>;
   onPhotoLoad?: ReactEventHandler<HTMLImageElement>;
   immersive?: boolean;
+  /** Coup franc — menu ⋯ (feature flag + accès). */
+  coupFrancMenuState?: CoupFrancMenuState;
+  coupFrancTapDebug?: CoupFrancTapDebug;
+  onCoupFrancAction?: () => void;
 };
 
 export const DiscoverProfileCard = memo(function DiscoverProfileCard({
@@ -121,6 +123,7 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   viewerCity,
   mySportMatchKeys,
   photoUrl,
+  galleryPhotos,
   photoPending = false,
   showMeetingIntentBadge: _showMeetingIntentBadge = true,
   discoverMenuProfileId,
@@ -132,6 +135,7 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   onSwipeZonePointerMove,
   onSwipeZonePointerUp,
   onSwipeZonePointerCancel,
+  onConsumeSwipeGesture,
   onOpenDetail: _onOpenDetail,
   onBlock,
   onReportPhoto,
@@ -142,8 +146,10 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   onPhotoError,
   onPhotoLoad,
   immersive = false,
+  coupFrancMenuState = "unavailable",
+  coupFrancTapDebug,
+  onCoupFrancAction,
 }: DiscoverProfileCardProps) {
-  console.error("[TRACE EXECUTED] DiscoverProfileCard");
   const { t } = useTranslation();
   const { user } = useAuth();
   const [heartPickerOpen, setHeartPickerOpen] = useState(false);
@@ -153,12 +159,16 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   const likePendingRef = useRef(false);
   const playAnchorRef = useRef<HTMLButtonElement>(null);
   const photoZoneRef = useRef<HTMLDivElement>(null);
-  const canUsePlayPicker = playAccess.canSendPremiumPlays;
-  const playPickerActive = heartPickerOpen && canUsePlayPicker;
+  const photoNavStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const playPickerActive = heartPickerOpen;
   const age = useAge(profile.birth_date);
   const phraseTrim = (profile.sport_phrase ?? "").trim();
   const heightLine = formatHeightCmForDisplay(profile.height_cm ?? null);
-  const profileCityPretty = formatCityDisplay(profile.city);
+  const profileCityPretty =
+    formatProfilePublicCityLabel(profile, {
+      soonIn: (city) => t("destination.soon_in", { city }),
+    }) ?? formatCityDisplay(profile.city);
   const irlLine = getIRLPrompt(profile, mySportMatchKeys, {
     realOutingIntent: t("discover.real_outing_intent"),
     genericFallback: t("discover.profileCard_irlFallback"),
@@ -166,18 +176,24 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   const locLines = buildDiscoverLocationLines({
     distanceKm: profile.distanceKm ?? null,
     viewerCity,
-    profileCity: profile.city ?? null,
+    profileCity: profileCityPretty,
     labels: {
       zoneHintPrefix: t("discover.zone_hint"),
       sameSector: t("discover.same_sector"),
     },
   });
-  const areaHint = softAreaHint(viewerCity, profile.city, {
+  const areaHint = softAreaHint(viewerCity, profileCityPretty, {
     nearby: t("discover.nearby_area_hint"),
     twoSectors: t("discover.two_sectors_hint"),
   });
   const sportChips = getDiscoverSportChips(profile, mySportMatchKeys).slice(0, 3);
   const strongAffinity = profile.commonSportsCount >= 2;
+  const galleryCount = galleryPhotos?.length ?? 0;
+  const hasGallery = galleryCount > 0;
+  const safePhotoIndex = hasGallery ? Math.min(activePhotoIndex, galleryCount - 1) : 0;
+  const activeGalleryPhoto = hasGallery ? galleryPhotos![safePhotoIndex] : null;
+  const displayPhotoUrl = activeGalleryPhoto?.displaySrc?.trim() || photoUrl?.trim() || "";
+  const displayPhotoPending = activeGalleryPhoto?.isPending ?? photoPending;
   const distanceDisplay =
     profile.distanceKm != null && Number.isFinite(profile.distanceKm)
       ? locLines.line1
@@ -185,11 +201,21 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         ? locLines.line1
         : null;
   const cityDisplay = locLines.line2 ?? profileCityPretty;
-  const shortBio = phraseTrim
-    ? phraseTrim.length > 160
-      ? `${phraseTrim.slice(0, 157)}…`
+  const taglineLine = phraseTrim
+    ? phraseTrim.length > 120
+      ? `${phraseTrim.slice(0, 117).trim()}…`
       : phraseTrim
-    : irlLine;
+    : null;
+  const feelingTrim = (profile.sport_feeling ?? "").trim();
+  const bioLine = feelingTrim
+    ? feelingTrim.length > 180
+      ? `${feelingTrim.slice(0, 177).trim()}…`
+      : feelingTrim
+    : taglineLine
+      ? null
+      : irlLine.length > 180
+        ? `${irlLine.slice(0, 177).trim()}…`
+        : irlLine;
   const locationLine = (() => {
     if (distanceDisplay && cityDisplay) return `📍 ${distanceDisplay} · ${cityDisplay}`;
     if (distanceDisplay) return `📍 ${distanceDisplay}`;
@@ -197,20 +223,97 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
     if (areaHint) return areaHint;
     return null;
   })();
-  const descriptionLine = shortBio
-    ? shortBio.length > 180
-      ? `${shortBio.slice(0, 177)}…`
-      : shortBio
-    : null;
-  const hasDisplayPhoto = Boolean(photoUrl?.trim());
+  const descriptionLine = taglineLine ?? bioLine;
+  const hasDisplayPhoto = Boolean(displayPhotoUrl);
   const hasStoredPhotoRef = Boolean(
-    profile.portrait_url?.trim() ||
+      profile.portrait_url?.trim() ||
       profile.main_photo_url?.trim() ||
       profile.avatar_url?.trim() ||
-      profile.fullbody_url?.trim(),
+      profile.fullbody_url?.trim() ||
+      profile.photo_3_url?.trim() ||
+      profile.photo_4_url?.trim() ||
+      profile.photo_5_url?.trim(),
   );
   /** Profil avec ref photo mais URL pas encore résolue — évite le fallback prématuré. */
-  const awaitingPhotoResolve = !hasDisplayPhoto && (photoPending || hasStoredPhotoRef);
+  const awaitingPhotoResolve = !hasDisplayPhoto && (displayPhotoPending || hasStoredPhotoRef);
+
+  useEffect(() => {
+    setActivePhotoIndex(0);
+  }, [profile.id]);
+
+  const goToPrevPhoto = useCallback(() => {
+    if (galleryCount <= 1) return;
+    setActivePhotoIndex((i) => Math.max(0, i - 1));
+  }, [galleryCount]);
+
+  const goToNextPhoto = useCallback(() => {
+    if (galleryCount <= 1) return;
+    setActivePhotoIndex((i) => Math.min(galleryCount - 1, i + 1));
+  }, [galleryCount]);
+
+  const onPhotoZonePointerDown = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest("button")) return;
+      photoNavStartRef.current = { x: e.clientX, y: e.clientY };
+    },
+    [],
+  );
+
+  const onPhotoZonePointerMove = useCallback((_e: PointerEvent<HTMLDivElement>) => {
+    if (photoNavStartRef.current == null) return;
+  }, []);
+
+  const onPhotoZonePointerUp = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      if (photoNavStartRef.current == null) return;
+      const start = photoNavStartRef.current;
+      photoNavStartRef.current = null;
+      const totalDx = e.clientX - start.x;
+      const totalDy = e.clientY - start.y;
+
+      if (
+        Math.abs(totalDx) >= DISCOVER_SWIPE_COMMIT_PX &&
+        Math.abs(totalDx) > Math.abs(totalDy)
+      ) {
+        return;
+      }
+
+      e.stopPropagation();
+      onConsumeSwipeGesture?.();
+
+      if (galleryCount <= 1) return;
+
+      const isTap =
+        Math.abs(totalDx) <= DISCOVER_TAP_MAX_PX && Math.abs(totalDy) <= DISCOVER_TAP_MAX_PX;
+
+      if (isTap) {
+        const rect = photoZoneRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const relX = e.clientX - rect.left;
+        if (relX < rect.width / 2) {
+          goToPrevPhoto();
+        } else {
+          goToNextPhoto();
+        }
+        return;
+      }
+
+      if (Math.abs(totalDx) > Math.abs(totalDy) && Math.abs(totalDx) > 30) {
+        if (totalDx < 0) goToNextPhoto();
+        else goToPrevPhoto();
+      }
+    },
+    [galleryCount, goToNextPhoto, goToPrevPhoto, onConsumeSwipeGesture],
+  );
+
+  const onPhotoZonePointerCancel = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      photoNavStartRef.current = null;
+      onConsumeSwipeGesture?.();
+      e.stopPropagation();
+    },
+    [onConsumeSwipeGesture],
+  );
 
   const [tapFeedback, setTapFeedback] = useState<null | "pass" | "like">(null);
 
@@ -232,29 +335,20 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         markSplovePlayIntroDismissed(user?.id);
       }
       setIntroOpen(false);
-      if (result.openPicker && canUsePlayPicker) {
+      if (result.openPicker) {
         setHeartPickerOpen(true);
       }
     },
-    [canUsePlayPicker, user?.id],
+    [user?.id],
   );
 
-  /** Bouton flottant sur la photo — Play uniquement (sans Like classique). */
-  const handleFloatingPlayClick = useCallback(() => {
+  /** Ouvre uniquement le picker Play — aucune décision premium ici. */
+  const openPlayPicker = useCallback(() => {
     if (likePendingRef.current) return;
+    setHeartPickerOpen(true);
+  }, []);
 
-    if (!canUsePlayPicker) {
-      setUpsellOpen(true);
-      return;
-    }
-
-    if (user?.id && !hasDismissedSplovePlayIntro(user.id)) {
-      setIntroOpen(true);
-      return;
-    }
-
-    setHeartPickerOpen((open) => !open);
-  }, [canUsePlayPicker, user?.id]);
+  const handleFloatingPlayClick = openPlayPicker;
 
   const closeHeartPicker = useCallback(() => {
     setHeartPickerOpen(false);
@@ -270,6 +364,10 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
     (playType: SplovePlayType) => {
       if (likePendingRef.current) return;
       setHeartPickerOpen(false);
+      if (!canSelectSplovePlay(playType, playAccess)) {
+        setUpsellOpen(true);
+        return;
+      }
       likePendingRef.current = true;
       setLikeSending(true);
       setTapFeedback("like");
@@ -279,7 +377,7 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         setLikeSending(false);
       });
     },
-    [onLike],
+    [onLike, playAccess],
   );
 
   const guardSwipeWhenPlayPicker = useCallback(
@@ -312,9 +410,9 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
       main_photo_url: profile.main_photo_url ?? null,
       avatar_url: profile.avatar_url ?? null,
       portraitDisplayResolved: null,
-      facePreviewSrc: photoUrl ? "set" : "missing",
-      finalImgSrc: photoUrl || null,
-      extra: { photoPending, hasDisplayPhoto },
+      facePreviewSrc: displayPhotoUrl ? "set" : "missing",
+      finalImgSrc: displayPhotoUrl || null,
+      extra: { photoPending: displayPhotoPending, hasDisplayPhoto, activePhotoIndex: safePhotoIndex },
     });
   }, [
     profile.id,
@@ -322,8 +420,10 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
     profile.main_photo_url,
     profile.avatar_url,
     photoUrl,
-    photoPending,
+    displayPhotoUrl,
+    displayPhotoPending,
     hasDisplayPhoto,
+    safePhotoIndex,
   ]);
 
   useEffect(() => {
@@ -336,15 +436,15 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         profile.avatar_url ??
         profile.fullbody_url ??
         null,
-      displaySrc: photoUrl || null,
+      displaySrc: displayPhotoUrl || null,
       photoFields: {
         portrait_url: profile.portrait_url ?? null,
         avatar_url: profile.avatar_url ?? null,
         fullbody_url: profile.fullbody_url ?? null,
         main_photo_url: profile.main_photo_url ?? null,
       },
-      isLoading: photoPending,
-      isFailed: !photoUrl && !photoPending,
+      isLoading: displayPhotoPending,
+      isFailed: !displayPhotoUrl && !displayPhotoPending,
       extra: {
         hasPhotoUrl: Boolean(photoUrl),
         photoPending,
@@ -363,14 +463,14 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   ]);
 
   useEffect(() => {
-    if (!photoUrl) return;
+    if (!displayPhotoUrl) return;
     logPhotoIosDebug("final_img_src", {
       screen: "Discover",
       profileId: profile.id,
-      srcKind: classifyImgSrcForIosDebug(photoUrl),
+      srcKind: classifyImgSrcForIosDebug(displayPhotoUrl),
       phase: "card_mount",
     });
-  }, [photoUrl, profile.id]);
+  }, [displayPhotoUrl, profile.id]);
 
   const handlePhotoLoad: ReactEventHandler<HTMLImageElement> = useCallback(
     (event) => {
@@ -378,6 +478,7 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
       // WKWebView : onLoad avec naturalWidth 0 = glyph « ? » (octet-stream / decode fail).
       if (!img.naturalWidth || !img.naturalHeight) {
         onPhotoError?.(event);
+        activeGalleryPhoto?.onImageError();
         return;
       }
       logPhotoTraceImgEvent(
@@ -387,14 +488,14 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
           component: "DiscoverProfileCard.tsx",
           userId: profile.id,
           slot: "primary",
-          srcReceived: photoUrl || null,
+          srcReceived: displayPhotoUrl || null,
         },
         img,
       );
       logPhotoIosDebug("img_onload", {
         screen: "Discover",
         profileId: profile.id,
-        srcKind: classifyImgSrcForIosDebug(photoUrl || img.currentSrc),
+        srcKind: classifyImgSrcForIosDebug(displayPhotoUrl || img.currentSrc),
         naturalWidth: img.naturalWidth,
       });
       logPhotoDebug("screen.img_onload", {
@@ -405,29 +506,32 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
           profile.main_photo_url ??
           profile.avatar_url ??
           null,
-        displaySrc: photoUrl || null,
+        displaySrc: displayPhotoUrl || null,
         photoFields: {
           portrait_url: profile.portrait_url ?? null,
           avatar_url: profile.avatar_url ?? null,
           fullbody_url: profile.fullbody_url ?? null,
           main_photo_url: profile.main_photo_url ?? null,
         },
-        isLoading: photoPending,
+        isLoading: displayPhotoPending,
         isFailed: false,
-        extra: { naturalWidth: img.naturalWidth },
+        extra: { naturalWidth: img.naturalWidth, galleryIndex: safePhotoIndex },
       });
+      activeGalleryPhoto?.onImageLoad();
       onPhotoLoad?.(event);
     },
     [
+      activeGalleryPhoto,
+      displayPhotoPending,
+      displayPhotoUrl,
       onPhotoError,
       onPhotoLoad,
-      photoPending,
-      photoUrl,
       profile.avatar_url,
       profile.fullbody_url,
       profile.id,
       profile.main_photo_url,
       profile.portrait_url,
+      safePhotoIndex,
     ],
   );
 
@@ -441,14 +545,14 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
           component: "DiscoverProfileCard.tsx",
           userId: profile.id,
           slot: "primary",
-          srcReceived: photoUrl || null,
+          srcReceived: displayPhotoUrl || null,
         },
         img,
       );
       logPhotoIosDebug("img_onerror", {
         screen: "Discover",
         profileId: profile.id,
-        srcKind: classifyImgSrcForIosDebug(photoUrl || img.currentSrc),
+        srcKind: classifyImgSrcForIosDebug(displayPhotoUrl || img.currentSrc),
         imgSrcAttr: img.currentSrc?.slice(0, 120) ?? null,
       });
       logPhotoDebug("screen.img_onerror", {
@@ -459,31 +563,38 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
           profile.main_photo_url ??
           profile.avatar_url ??
           null,
-        displaySrc: photoUrl || null,
+        displaySrc: displayPhotoUrl || null,
         photoFields: {
           portrait_url: profile.portrait_url ?? null,
           avatar_url: profile.avatar_url ?? null,
           fullbody_url: profile.fullbody_url ?? null,
           main_photo_url: profile.main_photo_url ?? null,
         },
-        isLoading: photoPending,
+        isLoading: displayPhotoPending,
         isFailed: true,
         error: "img_element_onerror",
-        extra: { imgSrcAttr: img.currentSrc?.slice(0, 120) ?? null },
+        extra: { imgSrcAttr: img.currentSrc?.slice(0, 120) ?? null, galleryIndex: safePhotoIndex },
       });
+      activeGalleryPhoto?.onImageError();
       onPhotoError?.(event);
     },
     [
+      activeGalleryPhoto,
+      displayPhotoPending,
+      displayPhotoUrl,
       onPhotoError,
-      photoPending,
-      photoUrl,
       profile.avatar_url,
       profile.fullbody_url,
       profile.id,
       profile.main_photo_url,
       profile.portrait_url,
+      safePhotoIndex,
     ],
   );
+
+  const photoZoneClass = immersive
+    ? "relative w-full min-h-[200px] shrink-0 overflow-hidden rounded-t-[28px] bg-zinc-900 flex-[0_0_63%]"
+    : "relative w-full shrink-0 overflow-hidden rounded-t-[28px] bg-zinc-900 aspect-[7/6] max-h-[472px]";
 
   return (
     <>
@@ -501,17 +612,25 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         {/* ── 1. PHOTO ── */}
         <div
           ref={photoZoneRef}
-          className="relative w-full shrink-0 overflow-hidden rounded-t-[28px] bg-zinc-900 aspect-[7/6] max-h-[472px]"
+          data-move-photo-zone
+          className={photoZoneClass}
+          onPointerDown={onPhotoZonePointerDown}
+          onPointerMove={onPhotoZonePointerMove}
+          onPointerUp={onPhotoZonePointerUp}
+          onPointerCancel={onPhotoZonePointerCancel}
         >
           {hasDisplayPhoto ? (
             <img
-              src={photoUrl}
+              key={`${profile.id}-photo-${safePhotoIndex}`}
+              src={displayPhotoUrl}
               alt={
                 profile.first_name
                   ? t("discover.profileCard_photoAlt", { name: profile.first_name })
                   : t("profile_photo")
               }
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+              className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${
+                immersive ? "object-top" : "object-center"
+              }`}
               loading="eager"
               decoding="async"
               onLoad={handlePhotoLoad}
@@ -594,6 +713,24 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
             </div>
           ) : null}
 
+          {galleryCount > 1 ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 top-[14px] z-[19] flex gap-1 px-4 pr-12"
+              aria-hidden
+            >
+              {galleryPhotos!.map((_, index) => (
+                <span
+                  key={index}
+                  className={`h-[2.5px] flex-1 rounded-full transition-opacity duration-200 ${
+                    index === safePhotoIndex
+                      ? "bg-white opacity-100"
+                      : "bg-white/40 opacity-90 shadow-[0_0_2px_rgba(0,0,0,0.28)]"
+                  }`}
+                />
+              ))}
+            </div>
+          ) : null}
+
           {restoredProfileId === profile.id ? (
             <div className="pointer-events-none absolute left-1/2 top-3 z-[18] -translate-x-1/2 rounded-full bg-emerald-600/95 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-md backdrop-blur-sm">
               {t("discover_second_chance_badge")}
@@ -620,37 +757,31 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
                 e.stopPropagation();
                 setDiscoverMenuProfileId((id) => (id === profile.id ? null : profile.id));
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-lg font-bold leading-none text-white backdrop-blur-sm ring-1 ring-white/25"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/40 text-base font-bold leading-none text-white backdrop-blur-sm ring-1 ring-white/25"
             >
               ⋯
             </button>
             {discoverMenuProfileId === profile.id ? (
               <div
                 role="menu"
-                className="absolute right-0 mt-1 min-w-[10rem] overflow-hidden rounded-xl border border-app-border/90 bg-app-card py-1 shadow-lg"
+                className="absolute right-0 mt-1 min-w-[12rem] overflow-hidden rounded-xl border border-app-border/90 bg-app-card py-1 shadow-lg"
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm font-medium text-app-text hover:bg-app-border"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => void onBlock(profile.id)}
-                >
-                  <IconBanSoft size={18} className="shrink-0 text-app-muted" />
-                  {BLOCK_PROFILE_LINK_LABEL}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm font-medium text-app-text hover:bg-app-border"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
+                <DiscoverProfileOverflowMenu
+                  profileId={profile.id}
+                  coupFrancMenuState={coupFrancMenuState}
+                  coupFrancTapDebug={coupFrancTapDebug}
+                  onCoupFrancAction={() => {
+                    console.log("[COUP_FRANC] HANDLER ENTER", { profileId: profile.id });
+                    setDiscoverMenuProfileId(null);
+                    onCoupFrancAction?.();
+                  }}
+                  onBlock={() => void onBlock(profile.id)}
+                  onReportPhoto={() => {
                     setDiscoverMenuProfileId(null);
                     onReportPhoto();
                   }}
-                >
-                  {t("report_photo")}
-                </button>
+                  t={t}
+                />
               </div>
             ) : null}
           </div>
@@ -714,7 +845,7 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
           </div>
 
           <SplovePlayHeartPicker
-            open={playPickerActive}
+            open={heartPickerOpen}
             disabled={likeSending}
             anchorRef={playAnchorRef}
             containerRef={photoZoneRef}
@@ -726,43 +857,49 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
         {immersive ? (
           <div
             data-move-card-scroll
-            className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]"
-            style={{
-              paddingBottom: MOVE_CARD_SCROLL_PADDING_BOTTOM,
-              touchAction: "pan-y",
-            }}
+            className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain pb-2 [-webkit-overflow-scrolling:touch]"
+            style={{ touchAction: "pan-y" }}
           >
             {/* ── 2. INFORMATIONS ── */}
-            <section className="w-full shrink-0 bg-app-card px-5 pt-3.5 pb-1">
-              <h2 className="text-[1.35rem] font-extrabold leading-snug tracking-tight text-app-text">
+            <section className="w-full shrink-0 bg-app-card px-5 pt-1 pb-0">
+              <h2 className="text-[1.75rem] font-extrabold leading-tight tracking-tight text-app-text">
                 {profile.first_name ?? t("unnamed_profile")}
-                {age != null ? <span className="font-semibold">, {age}</span> : null}
-                {heightLine ? (
-                  <span className="text-[0.95rem] font-semibold text-app-muted"> · {heightLine}</span>
+                {age != null ? (
+                  <span className="text-[1.55rem] font-semibold">, {age}</span>
                 ) : null}
               </h2>
 
               {locationLine ? (
-                <p className="mt-1.5 text-[14px] font-medium leading-snug text-app-muted">{locationLine}</p>
+                <p className="mt-0.5 text-[15px] font-medium leading-snug text-app-muted">{locationLine}</p>
               ) : null}
 
-              {descriptionLine ? (
-                <p className="mt-1.5 text-[14px] font-medium leading-relaxed text-app-text">
-                  &ldquo;{descriptionLine}&rdquo;
+              {taglineLine ? (
+                <p className="mt-0.5 text-[15px] font-medium leading-snug text-app-muted">
+                  &ldquo;{taglineLine}&rdquo;
+                </p>
+              ) : null}
+
+              {bioLine ? (
+                <p className="mt-0.5 line-clamp-2 text-[15px] font-medium leading-relaxed text-app-text">
+                  {bioLine}
                 </p>
               ) : null}
             </section>
 
             {/* ── 3. SPORTS ── */}
             {sportChips.length > 0 ? (
-              <section className="w-full shrink-0 bg-app-card px-5 pt-2.5 pb-2">
-                <div className="space-y-1">
+              <section className="w-full shrink-0 bg-app-card px-5 pt-0.5 pb-1">
+                <h3 className="mb-0.5 text-[15px] font-bold leading-snug text-app-text">
+                  {t("discover.profileCard_sportsTitle")}
+                </h3>
+                <div className="space-y-0.5">
                   {sportChips.map(({ label: sportLabel, level }) => (
                     <DiscoverSportLevelRow
                       key={sportLabel}
                       label={sportLabel}
                       slug={slugForSportLabel(profile, sportLabel)}
                       level={level}
+                      size="lg"
                     />
                   ))}
                 </div>

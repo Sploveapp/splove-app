@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildChatTextSendGateSnapshot,
   explainCanSendFreeMessage,
   hasConversationStarted,
 } from "./chatFirstMessagePolicy";
@@ -75,6 +76,38 @@ describe("Chat conversation — règles produit & navigation", () => {
       partnerIntent: "Amoureux",
     });
     expect(homme.canSendFreeMessage).toBe(true);
+  });
+
+  it("homme peut répondre dès qu'un texte libre du partenaire existe (F/H)", () => {
+    const gate = buildChatTextSendGateSnapshot({
+      myUserId: "homme-1",
+      partnerUserId: "femme-1",
+      chatMessages: [{ sender_id: "femme-1", message_type: "text" }],
+      myGender: "male",
+      myIntent: "Amoureux",
+      partnerGender: "female",
+      partnerIntent: "Amoureux",
+    });
+    expect(gate.conversationStarted).toBe(true);
+    expect(gate.canSend).toBe(true);
+    expect(gate.firstMessageSenderId).toBe("femme-1");
+    expect(gate.femaleUserId).toBe("femme-1");
+    expect(gate.blockReason).toBeNull();
+  });
+
+  it("homme bloqué tant que la femme n'a pas envoyé de texte libre", () => {
+    const gate = buildChatTextSendGateSnapshot({
+      myUserId: "homme-1",
+      partnerUserId: "femme-1",
+      chatMessages: [],
+      myGender: "male",
+      myIntent: "Amoureux",
+      partnerGender: "female",
+      partnerIntent: "Amoureux",
+    });
+    expect(gate.conversationStarted).toBe(false);
+    expect(gate.canSend).toBe(false);
+    expect(gate.blockReason).toBe("hetero_homme_wait");
   });
 
   it("aucun accusé de lecture fictif (pas de delivered_at)", () => {
