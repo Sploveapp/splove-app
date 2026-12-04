@@ -1,6 +1,10 @@
 import { beginAppleUndoPurchase, setAppleUndoPurchaseStatus } from "../../lib/appleUndoPurchaseStatus";
 import { beginAppleGhostPurchase, endAppleGhostPurchase } from "../../lib/appleGhostPurchaseLock";
 import {
+  beginAppleSecondChancePurchase,
+  endAppleSecondChancePurchase,
+} from "../../lib/appleSecondChancePurchaseLock";
+import {
   claimGhostConfirm,
   describeGhostSettlement,
   ghostAppleNextStep,
@@ -49,6 +53,7 @@ import {
   purchaseAndVerifySplovePlus,
   restoreAndVerifySplovePlus,
 } from "../../services/appleIapSubscription.service";
+import { purchaseAndVerifyAppleSecondChance } from "../../services/appleIapSecondChanceConsumable.service";
 import {
   SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
@@ -323,6 +328,7 @@ export default function SplovePlusScreen() {
   const [packPurchasing, setPackPurchasing] = useState(false);
   const [playPurchasing, setPlayPurchasing] = useState(false);
   const [destinationPurchasing, setDestinationPurchasing] = useState(false);
+  const [secondChancePurchasing, setSecondChancePurchasing] = useState(false);
   const [packRestoring, setPackRestoring] = useState(false);
   const [playEntitlementActive, setPlayEntitlementActive] = useState(false);
   const [destinationEntitlementActive, setDestinationEntitlementActive] = useState(false);
@@ -754,6 +760,60 @@ export default function SplovePlusScreen() {
     }
   }
 
+  async function handleSecondChanceConsumablePurchase() {
+    if (!userId || secondChancePurchasing || !isAppleIapPlatform()) return;
+    if (!beginAppleSecondChancePurchase(userId)) return;
+
+    let appleConfirmed = false;
+    setSecondChancePurchasing(true);
+    try {
+      const result = await purchaseAndVerifyAppleSecondChance(userId);
+      if (!result.ok) {
+        if (result.userCancelled) return;
+        if (result.pending) {
+          setToastMessage(t("splove_plus_purchase_pending"));
+          return;
+        }
+        setToastMessage(t("splove_plus_purchase_failed"));
+        return;
+      }
+
+      appleConfirmed = true;
+      await refreshWallet(userId).catch((err) => {
+        console.warn("[SplovePlusScreen] refreshWallet after second chance purchase", err);
+      });
+      setToastMessage(
+        result.alreadyFulfilled
+          ? isFr
+            ? "Cet achat a déjà été pris en compte."
+            : "This purchase was already applied."
+          : t("splove_plus_second_chance_purchased_toast"),
+      );
+      if (result.acknowledged === false) {
+        setToastMessage(
+          isFr
+            ? "Finalisation à vérifier. Ne relance pas l’achat."
+            : "Purchase completion needs checking. Please do not buy again.",
+        );
+      }
+    } catch (err) {
+      console.warn("[SplovePlusScreen] handleSecondChanceConsumablePurchase failed", err);
+      if (appleConfirmed) {
+        await refreshWallet(userId).catch(() => undefined);
+        setToastMessage(
+          isFr
+            ? "Finalisation à vérifier. Ne relance pas l’achat."
+            : "Purchase completion needs checking. Please do not buy again.",
+        );
+      } else {
+        setToastMessage(t("splove_plus_purchase_failed"));
+      }
+    } finally {
+      endAppleSecondChancePurchase(userId);
+      setSecondChancePurchasing(false);
+    }
+  }
+
   function timedExpiryIsoFor(feature: SploveFeature): string | undefined {
     if (!feature.creditType) return undefined;
     const tf = timedFeatureFromCredit(feature.creditType);
@@ -997,6 +1057,18 @@ export default function SplovePlusScreen() {
         setActivating(false);
         closeActivateConfirm();
       }
+      return;
+    }
+
+    const walletQty = creditsQty[creditType] ?? 0;
+    if (
+      feature.key === "second_chance" &&
+      walletQty < 1 &&
+      isAppleIapPlatform()
+    ) {
+      closeActivateConfirm();
+      setActivating(false);
+      void handleSecondChanceConsumablePurchase();
       return;
     }
 
@@ -1474,12 +1546,25 @@ export default function SplovePlusScreen() {
                   ) : showActivateCta || showBuyCta ? (
                     <button
                       type="button"
-                      disabled={disabled}
+                      disabled={
+                        disabled ||
+                        (showBuyCta && option.key === "second_chance" && secondChancePurchasing)
+                      }
                       onClick={(event) => {
                         if (option.key === "ghost_mode") {
                           event.stopPropagation();
                           setSelectedOptionKey(option.key);
                           openGhostCardConfirm();
+                          return;
+                        }
+                        if (showBuyCta && option.key === "second_chance" && isAppleIapPlatform()) {
+                          event.stopPropagation();
+                          setSelectedOptionKey(option.key);
+                          if (!userId) {
+                            setToastMessage(t("splove_plus_need_sign_in"));
+                            return;
+                          }
+                          void handleSecondChanceConsumablePurchase();
                           return;
                         }
                         if (!purchasable || !feature) return;
@@ -1491,12 +1576,17 @@ export default function SplovePlusScreen() {
                         openActivateConfirm(feature);
                       }}
                       className={`shrink-0 rounded-xl px-3 py-1 text-[11px] font-semibold text-white ${
-                        disabled ? "cursor-not-allowed bg-white/15 text-white/55" : "bg-[#ff2433]"
+                        disabled ||
+                        (showBuyCta && option.key === "second_chance" && secondChancePurchasing)
+                          ? "cursor-not-allowed bg-white/15 text-white/55"
+                          : "bg-[#ff2433]"
                       }`}
                     >
-                      {showActivateCta
-                        ? t("splove_plus_activate_cta")
-                        : t("splove_plus_buy_cta")}
+                      {showBuyCta && option.key === "second_chance" && secondChancePurchasing
+                        ? t("splove_plus_purchasing")
+                        : showActivateCta
+                          ? t("splove_plus_activate_cta")
+                          : t("splove_plus_buy_cta")}
                     </button>
                   ) : comingSoonOnly ? (
                     <button

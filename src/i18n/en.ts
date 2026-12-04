@@ -377,6 +377,9 @@ const en = {
   splove_plus_pack_already_active: "SPLove+ already activated on this device during beta.",
   splove_plus_pack_activated_toast: "SPLove+ activated.",
   splove_plus_purchase_failed: "Purchase could not be completed. Try again or contact support.",
+  splove_plus_purchase_pending:
+    "Your purchase is pending approval. It will be confirmed once Apple approves it.",
+  splove_plus_second_chance_purchased_toast: "1 Free Kick credit added.",
   splove_plus_purchasing: "Purchasing…",
   splove_plus_restore_purchases: "Restore purchases",
   splove_plus_restoring: "Restoring…",

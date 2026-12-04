@@ -12,7 +12,10 @@ import {
   SPLOVE_PLUS_MONTHLY_PRODUCT_ID,
   type AppleSubscriptionProductId,
 } from "../constants/appleIapProducts";
-import { SPLOVE_IAP_PRODUCT_IDS } from "../types/sploveCommerce.types";
+import {
+  SPLOVE_IAP_PRODUCT_IDS,
+  type SploveIapProductId,
+} from "../types/sploveCommerce.types";
 import { isNativeCapacitorApp } from "../lib/authRedirect";
 
 /** Produit App Store chargé via StoreKit (prix localisé Apple). */
@@ -51,10 +54,35 @@ export type AppleIapVerificationPayload = {
 
 export type AppleIapPurchaseOutcome =
   | { ok: true; transaction: AppleIapVerificationPayload }
-  | { ok: false; error: string; userCancelled?: boolean };
+  | { ok: false; error: string; userCancelled?: boolean; pending?: boolean };
+
+const APPLE_CONSUMABLE_PRODUCT_IDS = new Set<string>(Object.values(SPLOVE_IAP_PRODUCT_IDS));
+
+function purchaseErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error != null && "message" in error) {
+    return String((error as { message?: unknown }).message ?? "");
+  }
+  return "";
+}
+
+/** Ask to Buy / paiement différé StoreKit — aucun JWS n'est délivré. */
+export function isPendingPurchaseError(error: unknown): boolean {
+  const normalized = purchaseErrorMessage(error).toLowerCase();
+  return (
+    normalized.includes("transaction pending") ||
+    normalized.includes("payment pending") ||
+    normalized.includes("ask to buy")
+  );
+}
 
 function isIosNativeApp(): boolean {
   return isNativeCapacitorApp() && Capacitor.getPlatform() === "ios";
+}
+
+export function isIosAppleIapRuntime(): boolean {
+  return isIosNativeApp();
 }
 
 function mapStoreProduct(product: Product): AppleIapStoreProduct {
@@ -367,4 +395,56 @@ export async function verifyAndFinishAppleGhost(
 
   await NativePurchases.acknowledgePurchase({ purchaseToken: transactionId });
   return { outcome: data.outcome };
+}
+
+/**
+ * Achat unitaire StoreKit. La transaction n'est pas acquittée ici :
+ * acknowledgeApplePurchase n'est appelé qu'après validation serveur.
+ */
+export async function purchaseAppleConsumable(
+  productIdentifier: SploveIapProductId,
+  options?: { appAccountToken?: string },
+): Promise<AppleIapPurchaseOutcome> {
+  if (!isIosNativeApp()) {
+    return { ok: false, error: "not_ios_native" };
+  }
+  if (!APPLE_CONSUMABLE_PRODUCT_IDS.has(productIdentifier)) {
+    return { ok: false, error: "unknown_product" };
+  }
+
+  try {
+    const transaction = await NativePurchases.purchaseProduct({
+      productIdentifier,
+      productType: PURCHASE_TYPE.INAPP,
+      quantity: 1,
+      appAccountToken: options?.appAccountToken,
+      autoAcknowledgePurchases: false,
+    });
+
+    return { ok: true, transaction: mapTransaction(transaction) };
+  } catch (err) {
+    if (isPendingPurchaseError(err)) {
+      return { ok: false, error: "purchase_pending", pending: true };
+    }
+    console.warn("[appleIap] purchaseAppleConsumable failed", productIdentifier, err);
+    return toPurchaseError(err);
+  }
+}
+
+/**
+ * Transactions StoreKit encore ouvertes (Transaction.unfinished).
+ */
+export async function listUnfinishedApplePurchases(): Promise<AppleIapVerificationPayload[]> {
+  if (!isIosNativeApp()) return [];
+  const { purchases } = await NativePurchases.getPurchases({
+    onlyUnfinished: true,
+  } as never);
+  return purchases.map(mapTransaction);
+}
+
+/** Termine la transaction StoreKit locale. Ne constitue pas une preuve d'achat. */
+export async function acknowledgeApplePurchase(transactionId: string): Promise<void> {
+  const purchaseToken = transactionId.trim();
+  if (!purchaseToken) throw new Error("missing_transaction_id");
+  await NativePurchases.acknowledgePurchase({ purchaseToken });
 }

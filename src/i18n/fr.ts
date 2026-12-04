@@ -383,6 +383,9 @@ const fr = {
   splove_plus_pack_already_active: "SPLove+ déjà activé sur cet appareil pendant la bêta.",
   splove_plus_pack_activated_toast: "SPLove+ activé.",
   splove_plus_purchase_failed: "L'achat n'a pas pu être finalisé. Réessaie ou contacte le support.",
+  splove_plus_purchase_pending:
+    "L'achat est en attente de validation. Il sera confirmé dès qu'Apple l'aura approuvé.",
+  splove_plus_second_chance_purchased_toast: "1 crédit Coup franc ajouté.",
   splove_plus_purchasing: "Achat en cours…",
   splove_plus_restore_purchases: "Restaurer les achats",
   splove_plus_restoring: "Restauration…",
