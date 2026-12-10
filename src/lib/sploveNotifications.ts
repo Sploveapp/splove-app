@@ -2,7 +2,10 @@ import {
   BELL_NOTIFICATION_KINDS,
   type InAppNotificationRow,
 } from "../services/inAppNotifications.service";
-import { formatPlaySentNotificationLine } from "./splovePlay";
+import {
+  formatLockedPlaySentNotificationLine,
+  formatPlaySentNotificationLine,
+} from "./splovePlay";
 import { PLAY_SENT_NOTIFICATION_EMOJI } from "./playSentNotificationOpen";
 
 export type SploveNotificationPayload = {
@@ -126,6 +129,16 @@ export type NotificationPresentation = {
   actorAvatarUrl: string | null;
   /** Si true, n’affiche pas l’emoji en préfixe de ligne (déjà dans `line`). */
   omitLineEmoji?: boolean;
+  /**
+   * Destinataire sans Play ni SPLove+ : photo de l’expéditeur, même rendu que les Likes.
+   * Sans photo, l’avatar SPLove par défaut remplace le pictogramme.
+   */
+  useLikeSenderPhoto?: boolean;
+};
+
+export type PresentNotificationOptions = {
+  /** Masque l’intention Play (texte et pictogramme) pour un destinataire non abonné. */
+  maskPlayIntention?: boolean;
 };
 
 const KIND_EMOJI: Record<string, string> = {
@@ -148,6 +161,7 @@ const KIND_EMOJI: Record<string, string> = {
 export function presentNotification(
   row: InAppNotificationRow,
   t: (key: string, vars?: Record<string, string | number>) => string,
+  options?: PresentNotificationOptions,
 ): NotificationPresentation {
   const payload = parseNotificationPayload(row.payload);
   const route = resolveNotificationRoute(row.kind, payload);
@@ -157,15 +171,19 @@ export function presentNotification(
     payload.place?.trim() || payload.location?.trim() || t("place_to_define");
 
   if (row.kind === "play_sent") {
+    const maskPlayIntention = options?.maskPlayIntention === true;
     return {
       emoji: PLAY_SENT_NOTIFICATION_EMOJI,
-      line: formatPlaySentNotificationLine(t, name),
+      line: maskPlayIntention
+        ? formatLockedPlaySentNotificationLine(t, name)
+        : formatPlaySentNotificationLine(t, name),
       subtitle: null,
       route,
       isSocial: true,
       actorId: payload.actor_id ?? null,
       actorAvatarUrl: payload.actor_avatar?.trim() || null,
       omitLineEmoji: true,
+      useLikeSenderPhoto: maskPlayIntention,
     };
   }
 
@@ -205,6 +223,30 @@ export function presentNotification(
     isSocial: false,
     actorId: payload.actor_id ?? null,
     actorAvatarUrl: payload.actor_avatar?.trim() || null,
+  };
+}
+
+/**
+ * Complète la photo d’un Play déjà stocké sans `actor_avatar`
+ * (notifications existantes et futures créées sans portrait).
+ */
+export function withPlaySentActorAvatar(
+  row: InAppNotificationRow,
+  avatarByActorId: Readonly<Record<string, string>>,
+): InAppNotificationRow {
+  if (row.kind !== "play_sent") return row;
+  const payload = parseNotificationPayload(row.payload);
+  if (payload.actor_avatar?.trim()) return row;
+  const actorId = payload.actor_id?.trim();
+  const avatar = actorId ? avatarByActorId[actorId]?.trim() : "";
+  if (!avatar) return row;
+  const base =
+    row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+      ? row.payload
+      : {};
+  return {
+    ...row,
+    payload: { ...base, actor_avatar: avatar },
   };
 }
 

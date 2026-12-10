@@ -68,10 +68,25 @@ async function fetchActorFirstName(
   return name || null;
 }
 
+/** Même fonction SQL que l'app. Erreur réseau ou RPC absente : copie masquée. */
+async function recipientHasPlayOrSplovePlus(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc("splove_can_read_received_plays", { p_uid: userId });
+  if (error) {
+    console.warn("[send-push] play_right_lookup_failed", { message: error.message });
+    return false;
+  }
+  return data === true;
+}
+
 type PushCopyContext = {
   actorName?: string | null;
   playType?: string | null;
   messagePreview?: string | null;
+  /** Destinataire sans Play ni SPLove+ : phrase neutre, sans emoji ni type. */
+  maskPlayIntention?: boolean;
 };
 
 function buildPushCopy(
@@ -105,7 +120,9 @@ function buildPushCopy(
     case "play_sent": {
       return {
         title: "SPLove",
-        body: `${name} vous a envoyé une intention 👀`,
+        body: ctx.maskPlayIntention
+          ? `${name} vous a envoyé une intention.`
+          : `${name} vous a envoyé une intention 👀`,
       };
     }
     case "activity_proposed":
@@ -682,7 +699,14 @@ Deno.serve(async (req) => {
   });
 
   const actorName = await fetchActorFirstName(admin, actorId);
-  const copy = buildPushCopy(kind, { actorName, playType, messagePreview });
+  const maskPlayIntention =
+    kind === "play_sent" ? !(await recipientHasPlayOrSplovePlus(admin, recipientUserId)) : false;
+  const copy = buildPushCopy(kind, {
+    actorName,
+    playType,
+    messagePreview,
+    maskPlayIntention,
+  });
 
   pushDiag("push_prepare", {
     kind,

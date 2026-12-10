@@ -183,6 +183,7 @@ const en = {
   "splovePlay.victory.notifLabel": "Victory",
   "splovePlay.victory.receivedBody": "{{name}} sent you a true crush.",
   "splovePlay.notif.receivedLine": "{{name}} sent you an intention 👀",
+  "splovePlay.notif.receivedLineLocked": "{{name}} sent you an intention.",
   "splovePlay.notif.unlockPrompt": "Discover the intention {{name}} sent you",
   "likes.receivedPlay.classic": "❤️ {{name}} liked you.",
   "likes.receivedPlay.warmup": "🩵 {{name}} sent you a Play: Warm-up.",

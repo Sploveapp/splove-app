@@ -42,6 +42,7 @@ describe("playSentNotificationOpen", () => {
 
   it("détecte les fuites de type / couleur dans le texte affiché", () => {
     expect(playSentVisibleCopyLeaksIntention("Linda vous a envoyé une intention 👀")).toBe(false);
+    expect(playSentVisibleCopyLeaksIntention("Linda vous a envoyé une intention.")).toBe(false);
     expect(playSentVisibleCopyLeaksIntention("Linda vous a envoyé un 💚 Entraînement.")).toBe(true);
     expect(playSentVisibleCopyLeaksIntention("Linda t'a envoyé un Play : Victoire ❤️")).toBe(true);
   });

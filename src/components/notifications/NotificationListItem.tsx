@@ -1,6 +1,7 @@
 import { NAV_BADGE_NOTIFICATION } from "../../constants/theme";
-import { useEffect } from "react";
-import { useProfilePhotoSignedUrl } from "../../hooks/useProfilePhotoSignedUrl";
+import { useEffect, useState } from "react";
+import { useProfilePhotoResolvedDisplay } from "../../hooks/useProfilePhotoSignedUrl";
+import { SPLOVE_PROFILE_PHOTO_FALLBACK_SRC } from "../../lib/userMainPhoto";
 import type { NotificationPresentation } from "../../lib/sploveNotifications";
 import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../../lib/photoTraceLog";
 
@@ -12,7 +13,19 @@ type Props = {
 };
 
 export function NotificationListItem({ presentation, relativeTime, unread, onOpen }: Props) {
-  const avatarUrl = useProfilePhotoSignedUrl(presentation.actorAvatarUrl);
+  const senderPhoto = presentation.useLikeSenderPhoto === true;
+  const photo = useProfilePhotoResolvedDisplay(presentation.actorAvatarUrl);
+  const avatarUrl = photo.src;
+  const [senderPhotoFailed, setSenderPhotoFailed] = useState(false);
+
+  useEffect(() => {
+    setSenderPhotoFailed(false);
+  }, [presentation.actorAvatarUrl, presentation.actorId]);
+
+  const senderSrc =
+    senderPhoto && (senderPhotoFailed || !avatarUrl)
+      ? SPLOVE_PROFILE_PHOTO_FALLBACK_SRC
+      : avatarUrl;
 
   useEffect(() => {
     logPhotoComponent("NotificationListItem.tsx");
@@ -41,7 +54,40 @@ export function NotificationListItem({ presentation, relativeTime, unread, onOpe
         }`}
       >
         <div className="flex items-start gap-3">
-          {avatarUrl ? (
+          {senderPhoto && senderSrc ? (
+              <img
+                src={senderSrc}
+                alt=""
+                className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-white/10"
+                onLoad={(e) => {
+                  logPhotoTraceImgEvent(
+                    "onLoad",
+                    {
+                      screen: "Notifications",
+                      component: "NotificationListItem.tsx",
+                      slot: "actor_avatar",
+                      srcReceived: senderSrc,
+                    },
+                    e.currentTarget,
+                  );
+                }}
+                onError={(e) => {
+                  logPhotoTraceImgEvent(
+                    "onError",
+                    {
+                      screen: "Notifications",
+                      component: "NotificationListItem.tsx",
+                      slot: "actor_avatar",
+                      srcReceived: senderSrc,
+                    },
+                    e.currentTarget,
+                  );
+                  if (senderSrc !== SPLOVE_PROFILE_PHOTO_FALLBACK_SRC) {
+                    setSenderPhotoFailed(true);
+                  }
+                }}
+              />
+          ) : avatarUrl ? (
             <img
               src={avatarUrl}
               alt=""

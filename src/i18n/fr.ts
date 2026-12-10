@@ -185,6 +185,7 @@ const fr = {
   "splovePlay.victory.notifLabel": "Victoire",
   "splovePlay.victory.receivedBody": "{{name}} vous a envoyé un véritable coup de cœur.",
   "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention 👀",
+  "splovePlay.notif.receivedLineLocked": "{{name}} vous a envoyé une intention.",
   "splovePlay.notif.unlockPrompt": "Découvrez l'intention que {{name}} vous a envoyée",
   "likes.receivedPlay.classic": "❤️ {{name}} t'a liké.",
   "likes.receivedPlay.warmup": "🩵 {{name}} t'a envoyé un Play : Échauffement.",

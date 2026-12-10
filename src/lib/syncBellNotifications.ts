@@ -1,5 +1,11 @@
 import { CHAT_MESSAGES_TABLE, supabase } from "./supabase";
 import { isPremiumSplovePlay, resolveSplovePlayType } from "./splovePlay";
+import {
+  backfillMyPlayNotifications,
+  fetchVisiblePlayTypes,
+  isPlayTypeColumnHiddenError,
+  planLikeBackfill,
+} from "./receivedPlayVisibility";
 
 type ActorInfo = { name: string; avatar: string };
 
@@ -137,7 +143,7 @@ export async function syncBellNotificationsFromSocialEvents(): Promise<void> {
 async function syncIncomingLikesAndPlay(me: string, existingKeys: Set<string>): Promise<void> {
   const { data: likes, error } = await supabase
     .from("likes")
-    .select("id, liker_id, liked_id, play_type, created_at")
+    .select("id, liker_id, liked_id, created_at")
     .eq("liked_id", me)
     .order("created_at", { ascending: false })
     .limit(40);
@@ -162,6 +168,30 @@ async function syncIncomingLikesAndPlay(me: string, existingKeys: Set<string>): 
       .filter(Boolean),
   );
 
+  const likeIds = likes
+    .map((like) => (typeof like.id === "string" ? like.id : ""))
+    .filter(Boolean);
+  const visible = await fetchVisiblePlayTypes(likeIds);
+  const legacyPlayType = new Map<string, string | null>();
+  if (visible.status === "missing") {
+    const typed = await supabase.from("likes").select("id, play_type").in("id", likeIds);
+    if (typed.error) {
+      if (!isPlayTypeColumnHiddenError(typed.error)) {
+        console.warn("[bellSync] play_type", typed.error.message);
+      }
+      return;
+    }
+    for (const row of typed.data ?? []) {
+      const id = typeof row.id === "string" ? row.id : "";
+      if (!id) continue;
+      legacyPlayType.set(id, typeof row.play_type === "string" ? row.play_type : null);
+    }
+  } else if (visible.status === "error") {
+    return;
+  } else if ([...visible.byId.values()].some((row) => row.notificationKind === "play_sent")) {
+    await backfillMyPlayNotifications();
+  }
+
   for (const like of likes) {
     const from = typeof like.liker_id === "string" ? like.liker_id : "";
     const likeId = typeof like.id === "string" ? like.id : "";
@@ -169,12 +199,26 @@ async function syncIncomingLikesAndPlay(me: string, existingKeys: Set<string>): 
     if (!from || !likeId || from === me) continue;
     if (reciprocal.has(from)) continue;
 
-    const play = resolveSplovePlayType(like.play_type);
     const base = {
       ...actorPayload(from, actors),
       route: likesYouRoute(from),
     };
 
+    if (visible.status === "ok") {
+      const kind = visible.byId.get(likeId)?.notificationKind ?? null;
+      if (planLikeBackfill(kind) !== "new_like") continue;
+      await upsertBellNotification({
+        userId: me,
+        kind: "new_like",
+        dedupeKey: `new_like:${from}:${likeId}`,
+        payload: base,
+        eventAt,
+        existingKeys,
+      });
+      continue;
+    }
+
+    const play = resolveSplovePlayType(legacyPlayType.get(likeId));
     if (isPremiumSplovePlay(play)) {
       await upsertBellNotification({
         userId: me,

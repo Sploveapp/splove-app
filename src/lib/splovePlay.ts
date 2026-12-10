@@ -144,10 +144,20 @@ export function formatReceivedPlayPresentation(
   };
 }
 
-/** Ligne notification / push : jamais le type ni la couleur, même si le destinataire a Play. */
+/** Ligne notification / push des abonnés Play ou SPLove+ : jamais le type ni la couleur. */
 export function formatPlaySentNotificationLine(
   t: (key: string, vars?: Record<string, string | number>) => string,
   name: string,
 ): string {
   return t("splovePlay.notif.receivedLine", { name });
+}
+
+/**
+ * Destinataire sans Play ni SPLove+ : prénom + phrase neutre, sans emoji ni type d'intention.
+ */
+export function formatLockedPlaySentNotificationLine(
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  name: string,
+): string {
+  return t("splovePlay.notif.receivedLineLocked", { name });
 }
