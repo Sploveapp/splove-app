@@ -71,7 +71,11 @@ export function buildProfilePhotoObjectPath(
       : slot === "activity"
         ? "activity"
         : slot;
-  return `${userId}/${prefix}_${Date.now()}.${ext}`;
+  const nonce =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
+  return `${userId}/${prefix}_${Date.now()}_${nonce}.${ext}`;
 }
 
 export function buildProfilePhotoPublicUrl(
@@ -272,13 +276,13 @@ export async function uploadProfilePhoto(
   userId: string,
   file: File,
   slot: ProfilePhotoSlot,
-  options?: { replaceObjectPath?: string | null },
 ): Promise<ProfilePhotoUploadResult> {
   if (!(file instanceof File)) {
     throw new Error("invalid_file");
   }
 
   // Toujours re-encoder en JPEG (HEIC/PNG → JPEG) avec MIME explicite.
+  // Chaque envoi crée un objet nouveau : un chemin déjà approuvé n'est jamais réécrit.
   PhotoUploadLog.normalizeStart({
     slotIndex: -1,
     uploadSlot: slot,
@@ -293,12 +297,7 @@ export async function uploadProfilePhoto(
     outputSize: normalizedFile.size,
     outputFileName: normalizedFile.name,
   });
-  const replacePath =
-    typeof options?.replaceObjectPath === "string" ? options.replaceObjectPath.trim() : "";
-  const objectPath =
-    replacePath && replacePath.startsWith(`${userId}/`)
-      ? replacePath.replace(/\.[a-z0-9]+$/i, `.${PROFILE_PHOTO_JPEG_EXT}`)
-      : buildProfilePhotoObjectPath(userId, slot, PROFILE_PHOTO_JPEG_EXT);
+  const objectPath = buildProfilePhotoObjectPath(userId, slot, PROFILE_PHOTO_JPEG_EXT);
 
   const resolvedMimeType = PROFILE_PHOTO_JPEG_MIME;
   // Bytes JPEG bruts + Blob typé — transmis tel quel (pas de re-wrap ArrayBuffer sans MIME).
@@ -325,7 +324,7 @@ export async function uploadProfilePhoto(
       originalFileName: file.name,
       blobType: jpegBlob.type || null,
       resolvedMimeType,
-      replaceObjectPath: Boolean(replacePath),
+      replaceObjectPath: false,
     },
   });
   PhotoFlowLog.onboardingUploadStart({
@@ -359,7 +358,7 @@ export async function uploadProfilePhoto(
       bodyKind: "base64_file",
       blobType: jpegBlob.type || null,
       contentTypeHeader: PROFILE_PHOTO_JPEG_MIME,
-      upsertHeaderPresent: true,
+      upsertHeaderPresent: false,
     });
 
     try {
@@ -407,13 +406,13 @@ export async function uploadProfilePhoto(
       bodyKind: "blob",
       blobType: jpegBlob.type || null,
       contentTypeHeader: PROFILE_PHOTO_JPEG_MIME,
-      upsertHeaderPresent: true,
+      upsertHeaderPresent: false,
     });
 
     const { data: uploadData, error: uploadError } = await supabase.storage
       .from(PROFILE_PHOTOS_BUCKET)
       .upload(objectPath, jpegBlob, {
-        upsert: true,
+        upsert: false,
         contentType: PROFILE_PHOTO_JPEG_MIME,
         cacheControl: "3600",
       });

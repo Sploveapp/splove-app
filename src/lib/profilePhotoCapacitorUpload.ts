@@ -67,7 +67,6 @@ export async function uploadProfilePhotoJpegViaCapacitorHttp(
         apikey: anonKey,
         "Content-Type": contentType,
         "cache-control": "max-age=3600",
-        "x-upsert": "true",
       },
       data: base64,
       dataType: "file",
