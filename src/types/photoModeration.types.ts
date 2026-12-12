@@ -19,6 +19,10 @@ export type ModeratePhotoResponse = {
   ui_reason_code?: string | null;
   provider?: string;
   normalized?: ModerationNormalizedScores;
+  /** Le serveur n'a pas publié la photo : le même chemin peut être renvoyé à la fonction. */
+  retryable?: boolean;
+  /** Vrai seulement si la ligne profil porte maintenant le statut renvoyé. */
+  profile_updated?: boolean;
   error?: string;
   detail?: string | null;
 };

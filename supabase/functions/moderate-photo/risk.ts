@@ -10,6 +10,12 @@ export type NormalizedModerationLabels = {
   spoofOrManipSuspicious?: boolean;
   textHeavyOrNonProfile?: boolean;
   lowQuality?: boolean;
+  /** Signal offensant / haineux (offensive-2.0). */
+  offensive?: "none" | "low" | "medium" | "high";
+  /** Visage dont l'attribut minor dépasse le seuil, lorsque Sightengine le fournit. */
+  minorLikely?: boolean;
+  /** Réponse fournisseur absente, en échec, ou incomplète : jamais d'approbation. */
+  providerIncomplete?: boolean;
 };
 
 export type DecisionBand = "approved" | "pending_review" | "rejected";
@@ -32,6 +38,14 @@ export function scoreFromLabels(
   labels: NormalizedModerationLabels,
   photoSlot: number,
 ): RiskDecision {
+  if (labels.providerIncomplete) {
+    return {
+      riskScore: 50,
+      band: "pending_review",
+      decisionReason: "provider_incomplete",
+    };
+  }
+
   let score = 0;
   const reasons: string[] = [];
 
@@ -69,6 +83,23 @@ export function scoreFromLabels(
   } else if (weap === "low") {
     score += 10;
     reasons.push("weapon_low");
+  }
+
+  const off = labels.offensive ?? "none";
+  if (off === "high") {
+    score += 70;
+    reasons.push("offensive_high");
+  } else if (off === "medium") {
+    score += 35;
+    reasons.push("offensive_medium");
+  } else if (off === "low") {
+    score += 10;
+    reasons.push("offensive_low");
+  }
+
+  if (labels.minorLikely) {
+    score += 80;
+    reasons.push("minor_likely");
   }
 
   const fc = labels.faceCount ?? 0;
@@ -111,7 +142,9 @@ export function scoreFromLabels(
     reasons.length === 1 &&
     reasons[0] === "explicit_medium" &&
     viol === "none" &&
-    weap === "none"
+    weap === "none" &&
+    off === "none" &&
+    !labels.minorLikely
   ) {
     band = "pending_review";
   }
@@ -129,12 +162,41 @@ function pickUiReasonCode(
   photoSlot: number,
 ): string | undefined {
   if (band !== "rejected") return undefined;
+  if (reasons.includes("minor_likely")) return "safety_rules";
   if (reasons.some((r) => r.startsWith("explicit"))) return "safety_rules";
-  if (reasons.some((r) => r.startsWith("violence") || r.startsWith("weapon"))) return "safety_rules";
+  if (reasons.some((r) => r.startsWith("violence") || r.startsWith("weapon") || r.startsWith("offensive"))) {
+    return "safety_rules";
+  }
   if (reasons.includes("multiple_faces")) return "multiple_people";
   if (photoSlot === 1 && reasons.includes("face_not_visible_slot1")) return "face_not_visible";
   if (reasons.includes("non_profile_image")) return "irrelevant_photo";
   if (reasons.includes("spoof_suspicious")) return "heavy_filters";
   if (reasons.includes("low_quality")) return "heavy_filters";
   return "safety_rules";
+}
+
+/**
+ * Une approbation automatique n'est possible que pour une réponse fournisseur
+ * complète dont le score reste sous le seuil. Toute autre situation reste en revue.
+ */
+export function canAutoApprove(
+  decision: RiskDecision,
+  providerResponseComplete: boolean,
+): boolean {
+  return providerResponseComplete && decision.band === "approved" && decision.decisionReason !== "provider_incomplete";
+}
+
+/**
+ * Après l'écriture du statut, les octets ont changé.
+ * On n'annule notre écriture que si aucune décision plus récente n'a pris le relais.
+ */
+export function shouldRevertAppliedStatus(input: {
+  appliedStatus: DecisionBand;
+  latestResultId: string | null;
+  ourResultId: string;
+  hashMatches: boolean;
+}): boolean {
+  if (input.hashMatches) return false;
+  if (input.appliedStatus === "pending_review") return false;
+  return input.latestResultId === input.ourResultId;
 }

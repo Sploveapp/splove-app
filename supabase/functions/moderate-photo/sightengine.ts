@@ -1,5 +1,11 @@
 import type { NormalizedModerationLabels } from "./risk.ts";
 
+const REQUIRED_SUCCESS_KEYS = ["nudity", "weapon", "offensive", "type", "faces", "properties", "quality"] as const;
+
+export type SightengineCallResult =
+  | { ok: true; payload: Record<string, unknown> }
+  | { ok: false; code: number | null; message: string };
+
 type SightNudity = Record<string, number>;
 type SightWeapon = Record<string, number>;
 
@@ -32,9 +38,28 @@ function nudityExplicitLevel(n: SightNudity | undefined): "none" | "low" | "medi
   return "none";
 }
 
-export function labelsFromSightengineJson(raw: unknown, photoSlot: number): NormalizedModerationLabels {
-  if (!raw || typeof raw !== "object") return {};
+export function sightenginePayloadComplete(raw: unknown): raw is Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const o = raw as Record<string, unknown>;
+  if (o.status !== "success") return false;
+  for (const key of REQUIRED_SUCCESS_KEYS) {
+    if (!(key in o) || o[key] == null) return false;
+  }
+  if (typeof o.nudity !== "object" || Array.isArray(o.nudity)) return false;
+  if (typeof o.weapon !== "object" || Array.isArray(o.weapon)) return false;
+  if (typeof o.offensive !== "object" || Array.isArray(o.offensive)) return false;
+  if (typeof o.type !== "object" || Array.isArray(o.type)) return false;
+  if (typeof o.quality !== "object" || Array.isArray(o.quality)) return false;
+  if (typeof o.properties !== "object" || Array.isArray(o.properties)) return false;
+  if (!Array.isArray(o.faces)) return false;
+  return true;
+}
+
+export function labelsFromSightengineJson(raw: unknown, photoSlot: number): NormalizedModerationLabels {
+  if (!sightenginePayloadComplete(raw)) {
+    return { providerIncomplete: true };
+  }
+  const o = raw;
   const nudity = o.nudity as SightNudity | undefined;
   const weapon = o.weapon as SightWeapon | undefined;
   const violenceRaw = o.violence as Record<string, unknown> | undefined;
@@ -44,6 +69,17 @@ export function labelsFromSightengineJson(raw: unknown, photoSlot: number): Norm
 
   const explicitNudity = nudityExplicitLevel(nudity);
   const weaponLvl = levelFromScores(weapon);
+  const offensiveLvl = levelFromScores(o.offensive as Record<string, number> | undefined);
+  let minorLikely = false;
+  for (const face of faces) {
+    if (!face || typeof face !== "object") continue;
+    const attributes = (face as { attributes?: { minor?: unknown } }).attributes;
+    const minor = attributes?.minor;
+    if (typeof minor === "number" && minor > 0.65) {
+      minorLikely = true;
+      break;
+    }
+  }
   let violenceProb = 0;
   if (violenceRaw && typeof violenceRaw.probability === "number") {
     violenceProb = violenceRaw.probability;
@@ -59,12 +95,8 @@ export function labelsFromSightengineJson(raw: unknown, photoSlot: number): Norm
   const faceCount = faces.length;
   let primaryFaceVisible = faceCount >= 1;
   if (photoSlot === 1 && faceCount === 1) {
-    const f0 = faces[0] as { attributes?: { minor?: number } };
     const conf = (faces[0] as { confidence?: number })?.confidence;
     if (typeof conf === "number" && conf < 0.55) primaryFaceVisible = false;
-    if (f0?.attributes && typeof f0.attributes.minor === "number" && f0.attributes.minor > 0.65) {
-      /* mineur apparent : traité côté score via autre signal ; visage peut rester "visible" */
-    }
   }
   if (photoSlot === 1 && faceCount === 0) primaryFaceVisible = false;
 
@@ -89,7 +121,24 @@ export function labelsFromSightengineJson(raw: unknown, photoSlot: number): Norm
     spoofOrManipSuspicious,
     textHeavyOrNonProfile: !!textHeavyOrNonProfile,
     lowQuality: !!lowQuality,
+    offensive: offensiveLvl,
+    minorLikely,
+    providerIncomplete: false,
   };
+}
+
+function sightengineError(json: unknown, httpStatus: number): { code: number | null; message: string } {
+  const error = json && typeof json === "object" ? (json as { error?: unknown }).error : null;
+  if (error && typeof error === "object") {
+    const record = error as { code?: unknown; message?: unknown };
+    const code = typeof record.code === "number" ? record.code : null;
+    const message = typeof record.message === "string" && record.message.trim()
+      ? record.message.trim()
+      : `sightengine_http_${httpStatus}`;
+    return { code, message };
+  }
+  if (typeof error === "string" && error.trim()) return { code: null, message: error.trim() };
+  return { code: null, message: `sightengine_http_${httpStatus}` };
 }
 
 export async function callSightengine(
@@ -97,24 +146,37 @@ export async function callSightengine(
   mime: string,
   apiUser: string,
   apiSecret: string,
-): Promise<unknown> {
+): Promise<SightengineCallResult> {
   const form = new FormData();
   form.append("api_user", apiUser);
   form.append("api_secret", apiSecret);
   form.append("models", "nudity-2.0,weapon,offensive-2.0,type,faces,properties,quality");
   const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-  form.append("media", new Blob([bytes], { type: mime || "image/jpeg" }), `upload.${ext}`);
+  const mediaBytes = new Uint8Array(bytes.byteLength);
+  mediaBytes.set(bytes);
+  form.append("media", new Blob([mediaBytes], { type: mime || "image/jpeg" }), `upload.${ext}`);
 
-  const res = await fetch("https://api.sightengine.com/1.0/check.json", {
-    method: "POST",
-    body: form,
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(typeof json?.error === "string" ? json.error : `sightengine_http_${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch("https://api.sightengine.com/1.0/check.json", {
+      method: "POST",
+      body: form,
+    });
+  } catch {
+    return { ok: false, code: null, message: "sightengine_network" };
   }
-  if (json?.status === "failure") {
-    throw new Error(String(json?.error?.message ?? "sightengine_failure"));
+
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || typeof json !== "object") {
+    const parsed = sightengineError(json, res.status);
+    return { ok: false, code: parsed.code, message: parsed.message };
   }
-  return json;
+  if ((json as { status?: unknown }).status === "failure") {
+    const parsed = sightengineError(json, res.status);
+    return { ok: false, code: parsed.code, message: parsed.message };
+  }
+  if (!sightenginePayloadComplete(json)) {
+    return { ok: false, code: null, message: "sightengine_incomplete" };
+  }
+  return { ok: true, payload: json };
 }
