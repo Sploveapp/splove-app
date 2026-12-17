@@ -108,7 +108,19 @@ describe("onboardingPhotoGallery", () => {
     );
     expect(removed).toEqual([PHOTO3]);
   });
+  it("conserve une photo lorsque son URL change de format", () => {
+    const path = "user-test/photo.jpg";
+    const publicUrl =
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/user-test/photo.jpg";
 
+    expect(
+      findRemovedGalleryPhotos([publicUrl], [path])
+    ).toEqual([]);
+
+    expect(
+      findRemovedGalleryPhotos([path], [publicUrl])
+    ).toEqual([]);
+  });
   it("définit une photo comme principale", () => {
     expect(setGalleryPhotoAsPrimary([PORTRAIT, FULLBODY, PHOTO3, "", ""], 2)).toEqual([
       PHOTO3,

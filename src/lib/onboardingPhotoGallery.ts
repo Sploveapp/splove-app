@@ -199,19 +199,26 @@ export function findRemovedGalleryPhotos(
   baselineUrls: readonly string[],
   draftUrls: readonly string[],
 ): string[] {
-  const draftSeen = new Set<string>();
-  for (const url of draftUrls) {
-    const t = trimRef(url);
-    if (t) draftSeen.add(t);
-  }
+  const draftSeen = new Set(
+    draftUrls.map((url) =>
+      normalizeProfilePhotoStoredRef(trimRef(url))
+    ).filter(Boolean)
+  );
+
   const removed: string[] = [];
   const baselineSeen = new Set<string>();
+
   for (const url of baselineUrls) {
-    const t = trimRef(url);
-    if (!t || baselineSeen.has(t)) continue;
-    baselineSeen.add(t);
-    if (!draftSeen.has(t)) removed.push(t);
+    const ref = trimRef(url);
+    const key = normalizeProfilePhotoStoredRef(ref);
+
+    if (!key || baselineSeen.has(key)) continue;
+
+    baselineSeen.add(key);
+
+    if (!draftSeen.has(key)) removed.push(ref);
   }
+
   return removed;
 }
 

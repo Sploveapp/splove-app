@@ -207,6 +207,16 @@ export async function assertProfilePhotoUploadVerified(
   const verify = await verifyUploadedProfilePhotoPublicUrl(publicUrl);
   if (verify.ok) return verify;
 
-  await removeBrokenProfilePhotoObject(supabase, objectPath);
+  if (
+    verify.httpStatus === 200 &&
+    (
+      (verify.error === PROFILE_PHOTO_UPLOAD_VERIFY_ERRORS.EMPTY &&
+        verify.contentLength === 0) ||
+      (verify.error === PROFILE_PHOTO_UPLOAD_VERIFY_ERRORS.BAD_CONTENT_TYPE &&
+        Boolean(verify.contentType?.trim()))
+    )
+  ) {
+    await removeBrokenProfilePhotoObject(supabase, objectPath);
+  }
   throw new ProfilePhotoUploadVerifyError(verify.error, objectPath, verify);
 }

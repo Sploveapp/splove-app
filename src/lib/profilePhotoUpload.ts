@@ -457,9 +457,15 @@ export async function uploadProfilePhoto(
     publicUrl,
     transport: useNativeCapacitorUpload ? "capacitor_http" : "fetch",
   });
+  const verificationUrl = await getProfilePhotoSignedUrl(
+    supabase, publicUrl, 300
+  );
+  if (!verificationUrl) {
+    throw new Error("profile_photo_signed_url_failed");
+  }
   const serverVerify = useNativeCapacitorUpload
-    ? await verifyUploadedProfilePhotoViaCapacitorHttp(publicUrl)
-    : await verifyUploadedProfilePhotoPublicUrl(publicUrl);
+    ? await verifyUploadedProfilePhotoViaCapacitorHttp(verificationUrl)
+    : await verifyUploadedProfilePhotoPublicUrl(verificationUrl);
   PhotoUploadLog.storageHeadDone({
     ok: serverVerify.ok,
     httpStatus: serverVerify.httpStatus,
@@ -482,7 +488,7 @@ export async function uploadProfilePhoto(
   });
   if (!serverVerify.ok && !useNativeCapacitorUpload) {
     // Web : supprime l’objet si MIME/taille invalides (upload SDK).
-    await assertProfilePhotoUploadVerified(supabase, objectPath, publicUrl);
+    await assertProfilePhotoUploadVerified(supabase, objectPath, verificationUrl);
   } else if (!serverVerify.ok && useNativeCapacitorUpload) {
     // Natif : CapacitorHttp POST a répondu 2xx — ne pas supprimer sur HEAD incertain (WKWebView).
     console.warn(`${LOG} native_upload_verify_inconclusive`, {

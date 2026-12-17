@@ -761,6 +761,7 @@ export default function EditProfile() {
         user.id,
         draftGalleryUrls,
         supabase,
+        { syncExtraGalleryColumns: true },
       );
       if (!galleryPayload) {
         setMessage(t("edit_profile_photos_min_two"));
