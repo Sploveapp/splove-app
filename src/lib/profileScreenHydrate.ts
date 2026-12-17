@@ -41,6 +41,15 @@ export function mergeProfileScreenRowPreservingPhotos(
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...(base ?? {}), ...row };
   for (const key of PROFILE_PHOTO_FIELD_KEYS) {
+    if (
+      (key === "photo_3_url" ||
+        key === "photo_4_url" ||
+        key === "photo_5_url") &&
+      Object.prototype.hasOwnProperty.call(row, key) &&
+      row[key] === null
+    ) {
+      continue;
+    }
     const fromRow = merged[key];
     const fromBase = base?.[key];
     const rowEmpty = typeof fromRow !== "string" || !fromRow.trim();

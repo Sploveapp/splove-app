@@ -144,3 +144,13 @@ describe("mergeAuthProfileRow", () => {
     expect(merged.city).toBe("Lyon");
   });
 });
+it.each(["photo_3_url", "photo_4_url", "photo_5_url"])(
+  "ne restaure pas une photo supprimée : %s",
+  (key) => {
+    const merged = mergeAuthProfileRow(
+      { id: USER_ID, [key]: PORTRAIT_A },
+      { id: USER_ID, [key]: null }
+    );
+    expect(merged[key]).toBeNull();
+  }
+);
