@@ -19,6 +19,7 @@ import { redactUserId } from "./oauthLogSanitize";
 import { scrubOAuthTokensFromNativeWindow } from "./scrubOAuthUrlFromWindow";
 import { forceReleaseOAuthUx } from "./oauthUxRelease";
 import { hideIosGoogleOAuthConnectingOverlay } from "./iosGoogleOAuthDisplay";
+import { hideAndroidGoogleOAuthConnectingOverlay } from "./androidGoogleOAuthDisplay";
 import {
   logOAuthRedirectDestination,
   logOAuthSuccess,
@@ -91,6 +92,7 @@ export async function completePostGoogleAuth(sessionUserId: string, reason: stri
 
   console.log("GOOGLE_SIGNIN_SUCCESS");
   hideIosGoogleOAuthConnectingOverlay("google_signin_success");
+  hideAndroidGoogleOAuthConnectingOverlay("google_signin_success");
   logOAuthSuccess("post_google_auth", { reason });
   if (import.meta.env.DEV) {
     console.log("SESSION_RESTORED");

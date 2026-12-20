@@ -10,9 +10,10 @@ import { ensureProfileRowForAuthUserId } from "../lib/authProfileSync";
 import { showGoogleSignInOverlay, hideGoogleSignInOverlay, awaitGoogleSignInOverlayPaint } from "../lib/googleSignInOverlay";
 import { isIosGoogleOAuthBrowserFlow, showIosGoogleOAuthConnectingOverlay, hideIosGoogleOAuthConnectingOverlay } from "../lib/iosGoogleOAuthDisplay";
 import {
-  isAndroidGoogleNativeEnabled,
-  signInWithGoogleNativeAndroid,
-} from "../lib/googleNativeSignIn";
+  isAndroidGoogleOAuthBrowserFlow,
+  hideAndroidGoogleOAuthConnectingOverlay,
+  showAndroidGoogleOAuthConnectingOverlay,
+} from "../lib/androidGoogleOAuthDisplay";
 import { isNativeCapacitorApp } from "../lib/authRedirect";
 import { beginWebOAuthSplash } from "../lib/webOAuthSplash";
 import { logOAuthLoaderDiag } from "../lib/oauthLoaderDiag";
@@ -388,28 +389,16 @@ export default function Auth() {
   });
 
   async function signInWithGoogle() {
+    if (oauthLoading) return;
     console.log("GOOGLE_SIGNIN_BUTTON_TAP", {
       via: "Auth",
-      androidNative: isAndroidGoogleNativeEnabled(),
+      android: isAndroidGoogleOAuthBrowserFlow(),
     });
     setMessage(null);
     setOauthLoading("google");
-    if (isAndroidGoogleNativeEnabled()) {
-      console.log("GOOGLE_NATIVE_START", { via: "Auth" });
-      try {
-        const { error } = await signInWithGoogleNativeAndroid();
-        if (error) {
-          setMessage({ type: "error", text: error.message || GOOGLE_OAUTH_USER_ERROR_MSG });
-          setOauthLoading(null);
-        }
-      } catch (err: unknown) {
-        const text = err instanceof Error ? err.message : GOOGLE_OAUTH_USER_ERROR_MSG;
-        setMessage({ type: "error", text });
-        setOauthLoading(null);
-      }
-      return;
-    }
-    if (isIosGoogleOAuthBrowserFlow()) {
+    if (isAndroidGoogleOAuthBrowserFlow()) {
+      await showAndroidGoogleOAuthConnectingOverlay();
+    } else if (isIosGoogleOAuthBrowserFlow()) {
       await showIosGoogleOAuthConnectingOverlay();
     } else if (!isNativeCapacitorApp()) {
       beginWebOAuthSplash();
@@ -420,6 +409,7 @@ export default function Auth() {
       const { error } = await signInWithGoogleOAuth();
       if (error) {
         hideGoogleSignInOverlay("sign_in_error");
+        hideAndroidGoogleOAuthConnectingOverlay("sign_in_error", { force: true });
         setMessage({ type: "error", text: error.message || GOOGLE_OAUTH_USER_ERROR_MSG });
         setOauthLoading(null);
       }

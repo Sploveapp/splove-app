@@ -93,27 +93,27 @@ describe("oauthFlowRegression — garde-fous statiques", () => {
     expect(capSource).not.toContain('googleOAuthNativeBrowserTargetUrl(url, "android")');
   });
 
-  it("WelcomeSPLove : Android appelle signInWithGoogleNativeAndroid directement", () => {
+  it("WelcomeSPLove : Android overlay puis signInWithGoogleOAuth", () => {
     const source = readSrc("pages/WelcomeSPLove.tsx");
     const fnBlock = source.slice(
       source.indexOf("async function signInWithGoogle"),
       source.indexOf("function goEmailAuth"),
     );
-    expect(fnBlock).toContain("isAndroidGoogleNativeEnabled");
-    expect(fnBlock).toContain("signInWithGoogleNativeAndroid");
-    expect(fnBlock).toContain("GOOGLE_NATIVE_START");
+    expect(fnBlock).toContain("showAndroidGoogleOAuthConnectingOverlay");
+    expect(fnBlock).toContain("signInWithGoogleOAuth");
+    expect(fnBlock).not.toContain("signInWithGoogleNativeAndroid");
     expect(fnBlock).not.toMatch(/navigate\s*\(\s*["'`]\/oauth/);
   });
 
-  it("Auth : Android appelle signInWithGoogleNativeAndroid directement", () => {
+  it("Auth : Android overlay puis signInWithGoogleOAuth", () => {
     const source = readSrc("pages/Auth.tsx");
     const googleBlock = source.slice(
       source.indexOf("async function signInWithGoogle"),
       source.indexOf("async function signInWithApple"),
     );
-    expect(googleBlock).toContain("isAndroidGoogleNativeEnabled");
-    expect(googleBlock).toContain("signInWithGoogleNativeAndroid");
-    expect(googleBlock).toContain("GOOGLE_NATIVE_START");
+    expect(googleBlock).toContain("showAndroidGoogleOAuthConnectingOverlay");
+    expect(googleBlock).toContain("signInWithGoogleOAuth");
+    expect(googleBlock).not.toContain("signInWithGoogleNativeAndroid");
   });
 
   it("postGoogleAuthComplete : logs succès et route", () => {

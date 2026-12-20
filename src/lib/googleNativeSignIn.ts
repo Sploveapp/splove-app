@@ -27,7 +27,17 @@ export function isIosGoogleNativeEnabled(): boolean {
 }
 
 /**
- * Android natif : Credential Manager via Capgo.
+ * Optionnel : Credential Manager Capgo au lieu du flux OAuth navigateur + deep link.
+ * Par défaut (non défini) : OAuth navigateur résolu vers accounts.google.com.
+ */
+export function isAndroidGoogleNativeSignInPreferred(): boolean {
+  return (
+    import.meta.env.VITE_ANDROID_GOOGLE_NATIVE === "true" && isAndroidGoogleNativeEnabled()
+  );
+}
+
+/**
+ * Plateforme Capacitor Android pour le flux Google (navigateur ou natif).
  * Inclut le cas rare où Capacitor renvoie "web" dans la WebView Android.
  */
 export function isAndroidGoogleNativeEnabled(): boolean {

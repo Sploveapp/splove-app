@@ -23,10 +23,7 @@ import {
   signInWithGoogleOAuth,
   subscribeGoogleOAuthBrowserTimeout,
 } from "../lib/capacitorOAuth";
-import {
-  isAndroidGoogleNativeEnabled,
-  signInWithGoogleNativeAndroid,
-} from "../lib/googleNativeSignIn";
+import { isAndroidGoogleOAuthBrowserFlow, showAndroidGoogleOAuthConnectingOverlay } from "../lib/androidGoogleOAuthDisplay";
 
 /** WebKit iOS Safari : backdrop-filter + calques peut dupliquer le rendu des CTA. */
 function welcomeIsIosSafari(): boolean {
@@ -193,25 +190,19 @@ export default function WelcomeSPLove() {
 
   async function signInWithGoogle() {
     if (!navigationReady) return;
+    if (oauthLoading) return;
     console.log("GOOGLE_SIGNIN_BUTTON_TAP", {
-      platform: isAndroidGoogleNativeEnabled() ? "android_native" : isIosGoogleOAuthBrowserFlow() ? "ios" : "web",
+      platform: isAndroidGoogleOAuthBrowserFlow()
+        ? "android"
+        : isIosGoogleOAuthBrowserFlow()
+          ? "ios"
+          : "web",
     });
     setOauthBanner(null);
     setOauthLoading("google");
-    if (isAndroidGoogleNativeEnabled()) {
-      // Android : appel DIRECT du natif — ne passe pas par le routeur OAuth navigateur.
-      console.log("GOOGLE_NATIVE_START", { via: "WelcomeSPLove" });
-      try {
-        const { error } = await signInWithGoogleNativeAndroid();
-        if (error) throw error;
-      } catch (err: unknown) {
-        setOauthBanner(oauthErrorToUserMessage(err, language));
-      } finally {
-        setOauthLoading(null);
-      }
-      return;
-    }
-    if (isIosGoogleOAuthBrowserFlow()) {
+    if (isAndroidGoogleOAuthBrowserFlow()) {
+      await showAndroidGoogleOAuthConnectingOverlay();
+    } else if (isIosGoogleOAuthBrowserFlow()) {
       await showIosGoogleOAuthConnectingOverlay();
     } else if (!isNativeCapacitorApp()) {
       beginWebOAuthSplash();

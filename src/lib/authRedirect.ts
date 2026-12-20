@@ -5,6 +5,15 @@ import { isOauthProcessingLocked } from "./oauthCallbackLock";
 export const NATIVE_OAUTH_SCHEME = "splove";
 /** Deep link OAuth natif — host `auth`, path `/callback` (pas de localhost). */
 export const NATIVE_OAUTH_CALLBACK = `${NATIVE_OAUTH_SCHEME}://auth/callback`;
+
+/**
+ * redirectTo Supabase pour Google OAuth natif (Android / iOS).
+ * Futur domaine personnalisé : définir `VITE_OAUTH_AUTH_ORIGIN=https://auth.splove.app`
+ * côté Supabase (authorize) sans changer ce deep link de retour.
+ */
+export function nativeGoogleOAuthRedirectTo(): string {
+  return NATIVE_OAUTH_CALLBACK;
+}
 /** Deep link récupération mot de passe natif — distinct du callback OAuth. */
 export const NATIVE_PASSWORD_RECOVERY_CALLBACK = `${NATIVE_OAUTH_SCHEME}://auth/recovery`;
 /** Deep link reset password via token_hash + verifyOtp (parcours principal iOS). */

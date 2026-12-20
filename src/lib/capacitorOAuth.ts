@@ -8,6 +8,7 @@ import {
   isNativeCapacitorApp,
   isNativeOAuthCallbackUrl,
   isNativePasswordRecoveryUrl,
+  nativeGoogleOAuthRedirectTo,
   NATIVE_OAUTH_CALLBACK,
   oauthRedirectUrl,
 } from "./authRedirect";
@@ -48,6 +49,7 @@ import {
 } from "./passwordRecoveryDeepLink";
 import { isPasswordRecoveryErrorUrl } from "./passwordRecoveryVerifyOtp";
 import { hideIosGoogleOAuthConnectingOverlay } from "./iosGoogleOAuthDisplay";
+import { hideAndroidGoogleOAuthConnectingOverlay } from "./androidGoogleOAuthDisplay";
 import { markOAuthBrowserOpen, resetOAuthBrowserOpenStateForTests } from "./oauthBrowserOpenState";
 import {
   hideSploveIosOAuthMask,
@@ -61,6 +63,7 @@ import { requestAuthSessionSync } from "./authSessionSyncBridge";
 import { invalidateProfilePhotoDisplayCaches } from "./profilePhotoDisplayInvalidate";
 import {
   isAndroidGoogleNativeEnabled,
+  isAndroidGoogleNativeSignInPreferred,
   signInWithGoogleNativeAndroid,
 } from "./googleNativeSignIn";
 import { hasGoogleNativeAndroidEnv } from "./env";
@@ -102,6 +105,12 @@ let iosNativeOAuthSessionActive = false;
 let activeNativeOAuthProvider: "google" | "apple" | null = null;
 let appleOAuthSafetyTimer: number | null = null;
 let googleOAuthSafetyTimer: number | null = null;
+/** Évite double lancement OAuth Google Android (double clic rapide). */
+let androidGoogleOAuthStartLocked = false;
+
+export function isAndroidGoogleOAuthStartLocked(): boolean {
+  return androidGoogleOAuthStartLocked;
+}
 
 export function stashOAuthCallbackUrl(url: string): void {
   try {
@@ -151,6 +160,7 @@ export function resetOAuthBrowserWaitStateForTests(): void {
   clearGoogleOAuthSafetyTimer();
   clearOauthProcessingLock();
   resetOAuthBrowserOpenStateForTests();
+  androidGoogleOAuthStartLocked = false;
 }
 
 /** Test helper — simule un flux Google/Apple OAuth en cours. */
@@ -225,6 +235,7 @@ function scheduleGoogleOAuthSafetyTimeout(): void {
 
 function forceDismissNativeOAuthConnectingUi(trigger: string): void {
   hideIosGoogleOAuthConnectingOverlay(trigger, { force: true });
+  hideAndroidGoogleOAuthConnectingOverlay(trigger, { force: true });
   hideGoogleSignInOverlay(trigger, { force: true });
 }
 
@@ -897,6 +908,51 @@ function failIosGoogleOAuthResolve(reason: string): { error: Error } {
   return { error: new Error(OAUTH_BROWSER_TIMEOUT_USER_MSG) };
 }
 
+function failAndroidGoogleOAuthResolve(reason: string): { error: Error } {
+  console.log("ANDROID_OAUTH_RESOLVE_FAIL", { reason });
+  androidGoogleOAuthStartLocked = false;
+  if (activeNativeOAuthProvider === "google") {
+    activeNativeOAuthProvider = null;
+  }
+  clearGoogleOAuthSafetyTimer();
+  hideGoogleSignInOverlay(reason, { force: true });
+  hideAndroidGoogleOAuthConnectingOverlay(reason, { force: true });
+  stashAuthOAuthUserMessage(OAUTH_BROWSER_TIMEOUT_USER_MSG);
+  return { error: new Error(GOOGLE_OAUTH_USER_ERROR_MSG) };
+}
+
+function assertAndroidBrowserOpenBeforeOpen(
+  url: string,
+  strategy: string,
+): { url: string; host: string; strategy: string } {
+  const trimmed = url.trim();
+  const host = hostFromOAuthUrl(trimmed);
+
+  if (/supabase\.co/i.test(host) || isSupabaseAuthHost(trimmed)) {
+    console.log("BROWSER_OPEN_BLOCKED", {
+      url: trimmed,
+      host,
+      strategy,
+      reason: "supabase_host_forbidden",
+      platform: "android",
+    });
+    throw new Error("ANDROID_BROWSER_OPEN_SUPABASE_FORBIDDEN");
+  }
+
+  if (!isOAuthBrowserOpenAllowedUrl(trimmed)) {
+    console.log("BROWSER_OPEN_BLOCKED", {
+      url: trimmed,
+      host,
+      strategy,
+      reason: "android_not_accounts_google",
+    });
+    throw new Error("ANDROID_BROWSER_OPEN_NOT_GOOGLE");
+  }
+
+  console.log("BROWSER_OPEN_START", { url: trimmed, host, strategy, platform: "android" });
+  return { url: trimmed, host, strategy };
+}
+
 /** Dernière barrière iOS — throw si host supabase.co, jamais Browser.open. */
 export function assertIosBrowserOpenBeforeOpen(
   url: string,
@@ -1042,26 +1098,54 @@ async function openIosOAuthBrowser(
   }
 }
 
-async function openAndroidOAuthBrowser(url: string): Promise<{ error: Error | null }> {
-  const trimmed = url.trim();
+async function openAndroidOAuthBrowser(
+  googleUrl: string,
+  strategy = "google_direct",
+): Promise<{ error: Error | null }> {
+  const trimmed = googleUrl.trim();
+  activeNativeOAuthProvider = "google";
+  scheduleGoogleOAuthSafetyTimeout();
 
-  console.log("GOOGLE_BROWSER_FALLBACK_START", {
-    host: hostFromOAuthUrl(trimmed),
-    note: "should_only_run_via_explicit_fallback",
-  });
+  if (await routeOAuthDeepLink(trimmed)) {
+    clearGoogleOAuthSafetyTimer();
+    activeNativeOAuthProvider = null;
+    androidGoogleOAuthStartLocked = false;
+    return { error: null };
+  }
 
-  // Interdiction dure : le bouton Google Android ne doit jamais arriver ici automatiquement.
-  console.log("SUPABASE_OAUTH_BROWSER_START", {
-    blocked: true,
-    reason: "android_google_native_only",
-    host: hostFromOAuthUrl(trimmed),
-  });
-  hideGoogleSignInOverlay("android_browser_forbidden");
-  return {
-    error: new Error(
-      "Connexion Google Android : flux navigateur interdit. Utilise le login natif (Credential Manager).",
-    ),
-  };
+  try {
+    const { url, host } = assertAndroidBrowserOpenBeforeOpen(trimmed, strategy);
+    assertAndroidGoogleBrowserOpenAllowed(url, "openAndroidOAuthBrowser");
+    console.log("BROWSER_OPEN_GOOGLE", { host, platform: "android" });
+    logGoogleSignInBrowserOpen();
+    oauthBrowserOpen = true;
+    markOAuthBrowserOpen(true);
+    console.log("SUPABASE_OAUTH_BROWSER_START", {
+      platform: "android",
+      phase: "custom_tabs_google_only",
+      host,
+    });
+    await Browser.open({ url, presentationStyle: "fullscreen" });
+    console.log("BROWSER_OPEN_DONE", { url, host, strategy, platform: "android" });
+    androidGoogleOAuthStartLocked = false;
+    return { error: null };
+  } catch (e) {
+    oauthBrowserOpen = false;
+    markOAuthBrowserOpen(false);
+    androidGoogleOAuthStartLocked = false;
+    const message = e instanceof Error ? e.message : String(e);
+    if (
+      message === "ANDROID_BROWSER_OPEN_SUPABASE_FORBIDDEN" ||
+      message === "ANDROID_BROWSER_OPEN_NOT_GOOGLE"
+    ) {
+      return failAndroidGoogleOAuthResolve("browser_open_blocked");
+    }
+    if (message.includes("ANDROID_GOOGLE_BROWSER_FORBIDDEN")) {
+      return failAndroidGoogleOAuthResolve("browser_open_forbidden");
+    }
+    console.log("BROWSER_OPEN_FAIL", { message, strategy, platform: "android" });
+    return failAndroidGoogleOAuthResolve("browser_open_error");
+  }
 }
 
 export async function closeCapacitorOAuthBrowser(): Promise<void> {
@@ -1166,36 +1250,122 @@ export function initCapacitorAuthBridge(): void {
 
 export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> {
   const platform = Capacitor.getPlatform();
+  const androidOAuthPlatform = isAndroidGoogleNativeEnabled();
   console.log("GOOGLE_SIGNIN_ENTRY", {
     platform,
     isNativePlatform: Capacitor.isNativePlatform(),
-    androidNativeEnabled: isAndroidGoogleNativeEnabled(),
+    androidOAuthPlatform,
+    androidNativePreferred: isAndroidGoogleNativeSignInPreferred(),
     hasWebClientId: hasGoogleNativeAndroidEnv,
   });
 
-  // Android : UNIQUEMENT login natif — jamais signInWithOAuth / Browser.open / Custom Tab.
-  if (isAndroidGoogleNativeEnabled()) {
-    if (isOauthProcessingLocked()) {
-      console.log("GOOGLE_SIGNIN_SKIP", "oauth_callback_in_progress");
+  if (androidOAuthPlatform) {
+    if (
+      isOauthProcessingLocked() ||
+      androidGoogleOAuthStartLocked ||
+      oauthBrowserOpen ||
+      activeNativeOAuthProvider === "google"
+    ) {
+      console.log("GOOGLE_SIGNIN_SKIP", "oauth_in_progress_or_duplicate");
       return { error: new Error(OAUTH_BROWSER_TIMEOUT_USER_MSG) };
     }
-    console.log("GOOGLE_NATIVE_START", { via: "signInWithGoogleOAuth" });
+
+    if (isAndroidGoogleNativeSignInPreferred()) {
+      console.log("GOOGLE_NATIVE_START", { via: "signInWithGoogleOAuth" });
+      oauthBrowserClosedOnCallback = false;
+      lastProcessedOAuthCode = null;
+      androidGoogleOAuthStartLocked = true;
+      try {
+        const nativeResult = await signInWithGoogleNativeAndroid();
+        if (nativeResult.error) {
+          hideAndroidGoogleOAuthConnectingOverlay("native_sign_in_error", { force: true });
+          console.log("GOOGLE_NATIVE_ERROR", {
+            via: "signInWithGoogleOAuth",
+            message: nativeResult.error.message,
+          });
+          console.log("ANDROID_GOOGLE_NATIVE_FAILED_NO_BROWSER_FALLBACK", {
+            message: nativeResult.error.message,
+          });
+        }
+        return nativeResult;
+      } finally {
+        androidGoogleOAuthStartLocked = false;
+      }
+    }
+
+    console.log("GOOGLE_SIGNIN_START", { platform: "android", branch: "oauth_browser" });
     oauthBrowserClosedOnCallback = false;
     lastProcessedOAuthCode = null;
-    const nativeResult = await signInWithGoogleNativeAndroid();
-    if (nativeResult.error) {
-      console.log("GOOGLE_NATIVE_ERROR", {
-        via: "signInWithGoogleOAuth",
-        message: nativeResult.error.message,
+    activeNativeOAuthProvider = "google";
+    androidGoogleOAuthStartLocked = true;
+
+    const androidRedirectTo = nativeGoogleOAuthRedirectTo();
+    try {
+      console.log("SUPABASE_OAUTH_BROWSER_START", {
+        platform: "android",
+        phase: "signInWithOAuth_url_only",
       });
-      console.log("ANDROID_GOOGLE_NATIVE_FAILED_NO_BROWSER_FALLBACK", {
-        message: nativeResult.error.message,
+      logOAuthTs("sign_in_with_oauth_request", {
+        provider: "google",
+        redirectTo: androidRedirectTo,
       });
+      const { data: androidData, error: androidOAuthError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: androidRedirectTo,
+          skipBrowserRedirect: true,
+        },
+      });
+
+      if (androidOAuthError) {
+        logOAuthTs("sign_in_with_oauth_error", { message: androidOAuthError.message });
+        return failAndroidGoogleOAuthResolve("oauth_url_error");
+      }
+
+      const androidAuthorizeUrl =
+        typeof androidData?.url === "string" ? androidData.url.trim() : "";
+      if (!androidAuthorizeUrl) {
+        return failAndroidGoogleOAuthResolve("missing_oauth_url");
+      }
+
+      if (isForbiddenOAuthRedirectTarget(androidAuthorizeUrl)) {
+        return failAndroidGoogleOAuthResolve("forbidden_redirect");
+      }
+
+      logOAuthRedirectRuntimeAudit({
+        phase: "android_after_signInWithOAuth",
+        redirectToRequested: androidRedirectTo,
+        supabaseAuthorizeUrl: androidAuthorizeUrl,
+      });
+
+      console.log("ANDROID_OAUTH_RESOLVE_START");
+      const androidTarget = ensureIosBrowserNeverOpensSupabase(
+        await resolveIosGoogleOAuthBrowserTarget(androidAuthorizeUrl),
+        androidAuthorizeUrl,
+      );
+      logIosOAuthBrowserTarget(androidTarget, androidAuthorizeUrl);
+
+      logOAuthRedirectRuntimeAudit({
+        phase: "android_after_resolve",
+        redirectToRequested: androidRedirectTo,
+        supabaseAuthorizeUrl: androidAuthorizeUrl,
+        googleBrowserUrl: androidTarget.url,
+      });
+
+      if (androidTarget.strategy !== "google_direct" || !androidTarget.url) {
+        return failAndroidGoogleOAuthResolve(androidTarget.reason ?? "google_url_unresolved");
+      }
+
+      await logPkceStorageKeys("PKCE_KEYS_AFTER_SIGNIN");
+      return await openAndroidOAuthBrowser(androidTarget.url, androidTarget.strategy);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.log("ANDROID_OAUTH_UNEXPECTED", { message });
+      return failAndroidGoogleOAuthResolve("unexpected");
     }
-    return nativeResult;
   }
 
-  if (isGoogleOAuthNativePlatform()) {
+  if (isGoogleOAuthNativePlatform() && Capacitor.getPlatform() === "ios") {
     if (isOauthProcessingLocked()) {
       console.log("GOOGLE_SIGNIN_SKIP", "oauth_callback_in_progress");
       return { error: new Error(OAUTH_BROWSER_TIMEOUT_USER_MSG) };
@@ -1205,21 +1375,6 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
     oauthBrowserClosedOnCallback = false;
     lastProcessedOAuthCode = null;
     activeNativeOAuthProvider = "google";
-
-    const isIos = Capacitor.getPlatform() === "ios";
-
-    if (!isIos) {
-      // Filet de sécurité : plateforme native non-iOS non détectée comme Android.
-      console.log("GOOGLE_NATIVE_ERROR", {
-        reason: "native_non_ios_without_android_flag",
-        platform,
-      });
-      return {
-        error: new Error(
-          `Connexion Google native indisponible (platform=${platform}). Rebuild l’app Android.`,
-        ),
-      };
-    }
 
     console.log("SUPABASE_OAUTH_BROWSER_START", { platform: "ios", phase: "signInWithOAuth_url_only" });
     logOAuthTs("sign_in_with_oauth_request", {
@@ -1282,17 +1437,14 @@ export async function signInWithGoogleOAuth(): Promise<{ error: Error | null }> 
     return openIosNativeOAuthSession(iosTarget.url, iosTarget.strategy);
   }
 
-  // Web uniquement — jamais Capacitor Android.
-  if (isNativeCapacitorApp() || platform === "android") {
+  if (isNativeCapacitorApp()) {
     console.log("SUPABASE_OAUTH_BROWSER_START", {
       blocked: true,
       reason: "web_branch_blocked_on_native",
       platform,
     });
     return {
-      error: new Error(
-        "Branche OAuth web bloquée sur Android. Le login Google doit passer par SocialLogin natif.",
-      ),
+      error: new Error("Branche OAuth web bloquée sur l’app native."),
     };
   }
 
