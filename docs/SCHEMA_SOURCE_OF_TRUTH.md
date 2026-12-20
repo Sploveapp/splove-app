@@ -1,7 +1,7 @@
 # Schéma Supabase — source de vérité
 
 > Généré par `npm run schema:check` — ne pas éditer les sections « Inventaire » à la main.
-> Dernière vérification : 2026-12-04
+> Dernière vérification : 2026-12-20
 
 ## Rôle
 
@@ -177,8 +177,25 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 - `163_ghost_move_visibility_window.sql`
 - `164_ghost_credit_then_window.sql`
 - `165_ghost_expiry_reminder.sql`
+- `166_fix_play_entitlements.sql`
+- `167_redact_play_type_for_unentitled.sql`
+- `168_secure_profile_photo_publication.sql`
+- `169_secure_play_entitlement_on_write.sql`
+- `170_secure_profile_completion_flags.sql`
+- `171_secure_human_photo_review.sql`
+- `172_assign_sealed_photo_owner.sql`
+- `173_grant_moderation_staff_service_select.sql`
+- `174_atomic_manual_reject_reason.sql`
 
-## Tables officielles (54)
+## Revue photo humaine (174)
+
+`public.review_profile_photo_commit` a désormais une seule signature, à 10 arguments :
+
+`p_result_id uuid, p_decision text, p_reviewed_by uuid, p_checked_storage_path text, p_publish_storage_path text, p_publish_url text, p_content_sha256 text, p_expected_status text, p_expected_url text, p_reject_reason text`
+
+L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_reason` (3 à 280 caractères) et enregistre dans la même transaction `status`, `decision_reason`, `reviewed_by` et `reviewed_at`. L'exécution reste réservée à `service_role`.
+
+## Tables officielles (55)
 
 | Table | Colonnes | Aperçu |
 | --- | --- | --- |
@@ -211,6 +228,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | meetup_proposals | 13 | created_at, expires_at, id, location, match_id, message, proposer_id, receiver_id… |
 | messages | 10 | activity_proposal_id, body, conversation_id, created_at, id, message_type, metadata, payload… |
 | moderation_staff | 1 | user_id |
+| notification_play_type_archive | 4 | archived_at, dedupe_key, notification_id, play_type |
 | photo_moderation_results | 12 | created_at, decision_reason, id, photo_slot, provider, provider_labels, reviewed_at, reviewed_by… |
 | photo_reports | 8 | comment, created_at, id, photo_slot, reason, reported_user_id, reporter_user_id, status |
 | profile_boosts | 5 | created_at, ends_at, id, profile_id, starts_at |
@@ -356,6 +374,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 `user_id`
 
+### notification_play_type_archive
+
+`archived_at`, `dedupe_key`, `notification_id`, `play_type`
+
 ### photo_moderation_results
 
 `created_at`, `decision_reason`, `id`, `photo_slot`, `provider`, `provider_labels`, `reviewed_at`, `reviewed_by`, `risk_score`, `status`, `storage_path`, `user_id`
@@ -468,7 +490,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | feed_profiles_ranked | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step, accepted_terms_version, accepted_privacy_version, ghost_move_visible, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, photo_status |
 | my_meetups | view | profiles.* |
 
-## RPC officielles (121)
+## RPC officielles (155)
 
 | Fonction | Frontend | Fichiers |
 | --- | --- | --- |
@@ -480,11 +502,13 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | activity_proposal_time_slot_is_vague | — |  |
 | activity_proposals_guard_response | — |  |
 | apply_mutual_positive_boost | — |  |
+| assign_sealed_profile_photo_owner | — |  |
 | blocks_table_uses_id_suffix_columns | — |  |
 | bump_profile_activity_proposals_count | — |  |
 | cancel_activity_proposal | oui | src/lib/activityProposalResponseWindow.test.ts, src/lib/messages/activityProposalMutations.ts |
 | claim_account_deletion_storage_jobs | — |  |
 | claim_referral_invite | — |  |
+| claim_sealed_profile_photo_owner | — |  |
 | commerce_feature_canon | — |  |
 | commerce_feature_is_suspended | — |  |
 | commerce_suspension_effective_at | — |  |
@@ -509,12 +533,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | enforce_meetup_proposals_integrity | — |  |
 | enforce_message_body_safety | — |  |
 | enforce_messages_no_active_block | — |  |
-| ensure_profile_referral_code | — |  |
-| generate_referral_code_raw | — |  |
-| get_coup_franc_access | oui | src/services/coupFranc.service.ts |
+| enforce_profile_completion_flags | — |  |
 
 
-_… et 81 autres fonctions (triggers, internes)._
+_… et 115 autres fonctions (triggers, internes)._
 
 ## Colonnes deprecated / legacy
 
@@ -601,7 +623,7 @@ _… et 81 autres fonctions (triggers, internes)._
 | discover_profile_crossings | target_id | src/services/discoverSwipes.service.ts |
 
 
-_… et 200 autres accès._
+_… et 190 autres accès._
 
 ## Allowlists (exceptions documentées)
 

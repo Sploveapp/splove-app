@@ -23,6 +23,7 @@ import AuthCallback from "./pages/AuthCallback";
 import SecondChancesInbox from "./pages/SecondChancesInbox";
 import SecondChanceDecision from "./pages/SecondChanceDecision";
 import Analytics from "./pages/Analytics";
+import PhotoModerationAdmin from "./pages/PhotoModerationAdmin";
 import InviteFriendScreen from "./screens/InviteFriendScreen";
 import Notifications from "./pages/Notifications";
 import LegalCGU from "./pages/LegalCGU.tsx";
@@ -159,6 +160,7 @@ function App() {
                     <Route path="/second-chances" element={<SecondChancesInbox />} />
                     <Route path="/second-chance/:requestId" element={<SecondChanceDecision />} />
                     <Route path="/analytics" element={<Analytics />} />
+                    <Route path="/moderation/photos" element={<PhotoModerationAdmin />} />
                   </Route>
                 </Routes>
               </ProtectedRoute>
