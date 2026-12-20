@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   auditSelfProfilePhotoUrl,
@@ -107,7 +109,7 @@ describe("profilePhotoIosDisplay", () => {
   });
 });
 
-describe("resolveSelfProfileAvatarImgSrc — signed token + public fallback", () => {
+describe("resolveSelfProfileAvatarImgSrc — signed token + private bucket", () => {
   const PUBLIC =
     "https://example.supabase.co/storage/v1/object/public/profile-photos/u/portrait.jpg";
   const SIGNED_OK =
@@ -116,6 +118,14 @@ describe("resolveSelfProfileAvatarImgSrc — signed token + public fallback", ()
     "https://example.supabase.co/storage/v1/object/sign/profile-photos/u/portrait.jpg?token=e";
   const SIGNED_SHORT =
     "https://example.supabase.co/storage/v1/object/sign/profile-photos/u/portrait.jpg?token=ab";
+
+  function signedUrlWithExp(expSec: number): string {
+    const payload = btoa(JSON.stringify({ exp: expSec }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    return `https://example.supabase.co/storage/v1/object/sign/profile-photos/u/portrait.jpg?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${payload}.sig`;
+  }
 
   it("signed URL avec token complet → acceptée", () => {
     expect(isAcceptableSelfProfileSignedUrl(SIGNED_OK)).toBe(true);
@@ -137,22 +147,60 @@ describe("resolveSelfProfileAvatarImgSrc — signed token + public fallback", ()
     expect(auditSelfProfilePhotoUrl(SIGNED_BAD_E).tokenLength).toBe(1);
   });
 
-  it("signed rejetée + portrait_url public → utilise portrait_url", () => {
-    const decision = resolveSelfProfileAvatarImgSrc({
-      portraitUrl: PUBLIC,
-      hookSrc: SIGNED_BAD_E,
-    });
-    expect(decision.src).toBe(PUBLIC);
-    expect(decision.sourceKind).toBe("public_https");
-  });
-
-  it("priorité : publique avant signed hook même si signed valide", () => {
+  it("portrait_url public + signed hook valide → utilise la signed URL", () => {
     const decision = resolveSelfProfileAvatarImgSrc({
       portraitUrl: PUBLIC,
       hookSrc: SIGNED_OK,
     });
-    expect(decision.src).toBe(PUBLIC);
-    expect(decision.sourceKind).toBe("public_https");
+    expect(decision.src).toBe(SIGNED_OK);
+    expect(decision.sourceKind).toBe("signed_https");
+  });
+
+  it("signed rejetée + portrait_url public → placeholder, jamais l'URL publique", () => {
+    const decision = resolveSelfProfileAvatarImgSrc({
+      portraitUrl: PUBLIC,
+      hookSrc: SIGNED_BAD_E,
+    });
+    expect(decision.src).toBeNull();
+    expect(decision.sourceKind).toBe("null");
+  });
+
+  it("boot/portrait public seul → placeholder tant que le hook n'a pas signé", () => {
+    const decision = resolveSelfProfileAvatarImgSrc({
+      portraitUrl: PUBLIC,
+      mainPhotoUrl: PUBLIC,
+      avatarUrl: PUBLIC,
+    });
+    expect(decision.src).toBeNull();
+    expect(decision.sourceKind).toBe("null");
+  });
+
+  it("signed expirée → rejetée même si le token est complet", () => {
+    const expired = signedUrlWithExp(Math.floor(Date.now() / 1000) - 30);
+    const decision = resolveSelfProfileAvatarImgSrc({
+      portraitUrl: PUBLIC,
+      hookSrc: expired,
+    });
+    expect(decision.src).toBeNull();
+    expect(decision.sourceKind).toBe("null");
+  });
+
+  it("signed encore valide → acceptée", () => {
+    const fresh = signedUrlWithExp(Math.floor(Date.now() / 1000) + 1800);
+    const decision = resolveSelfProfileAvatarImgSrc({
+      portraitUrl: PUBLIC,
+      hookSrc: fresh,
+    });
+    expect(decision.src).toBe(fresh);
+    expect(decision.sourceKind).toBe("signed_https");
+  });
+
+  it("avatar OAuth externe reste affichable", () => {
+    const decision = resolveSelfProfileAvatarImgSrc({
+      avatarUrl: GOOGLE_AVATAR,
+    });
+    expect(decision.src).toBe(GOOGLE_AVATAR);
+    expect(decision.sourceKind).toBe("other_https");
   });
 
   it("aucune source valide → placeholder (null)", () => {
@@ -163,7 +211,7 @@ describe("resolveSelfProfileAvatarImgSrc — signed token + public fallback", ()
     expect(decision.sourceKind).toBe("null");
   });
 
-  it("data URL prioritaire sur publique", () => {
+  it("data URL prioritaire sur publique et signed", () => {
     const decision = resolveSelfProfileAvatarImgSrc({
       iosLayerDisplaySrc: DATA_URL,
       portraitUrl: PUBLIC,
@@ -180,5 +228,16 @@ describe("resolveSelfProfileAvatarImgSrc — signed token + public fallback", ()
         "https://a.example/portrait.jpg",
       ),
     ).toBe("https://a.example/hook.jpg");
+  });
+});
+
+describe("Profile avatar wiring", () => {
+  it("Mon profil signe via le hook puis décide avec resolveSelfProfileAvatarImgSrc", () => {
+    const source = readFileSync(resolve("src/pages/Profile.tsx"), "utf8");
+    expect(source).toContain("useProfilePhotoDisplaySrc");
+    expect(source).toContain("resolveSelfProfileAvatarImgSrc");
+    expect(source).toContain("hookSrc: avatarPhoto.src");
+    expect(source).toContain("bootPhotoFields");
+    expect(source).not.toMatch(/src=\{avatarPhotoFields\.portrait_url/);
   });
 });

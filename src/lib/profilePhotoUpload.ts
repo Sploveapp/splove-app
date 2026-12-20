@@ -29,7 +29,7 @@ export type ProfilePhotoUploadResult = {
   /** Même valeur que `publicUrl` — jamais un path nu sans schéma. */
   storedRef: string;
   /** URL utilisable dans `<img src>` (signée si bucket privé). */
-  displayUrl: string;
+  displayUrl: string | null;
   bucketReadableViaPublicUrl: boolean;
 };
 
@@ -147,14 +147,6 @@ export function secondaryProfilePhotoRefs(
   return out;
 }
 
-async function canReadPublicUrl(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: "HEAD" });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Résout une référence BDD → URLs d’aperçu candidates pour `<img>` (WebView iOS).
@@ -192,7 +184,7 @@ export async function resolveProfilePhotoDisplayCandidates(
   }
 
   // URL HTTP(S) déjà en BDD : ne jamais aboutir à aucune candidate si le signing échoue.
-  if (out.length === 0 && (raw.startsWith("http://") || raw.startsWith("https://"))) {
+  if (out.length === 0 && shouldPassThroughProfilePhotoDisplayUrl(raw)) {
     push(raw);
   }
 
@@ -232,7 +224,7 @@ export async function resolveProfilePhotoDisplayUrl(
     console.log("[PROFILE_PHOTO_FIX] direct_url_used", { field: "stored_ref" });
     // Prefer signed when available, but never drop a valid HTTPS URL.
     const candidates = await resolveProfilePhotoDisplayCandidates(supabase, raw);
-    const first = candidates[0] ?? raw;
+    const first = candidates[0] ?? null;
     console.log("[PROFILE_PHOTO_FIX] preview_ready", {
       sourceKind: first === raw ? "direct_https" : "signed_url",
     });
@@ -523,29 +515,26 @@ export async function uploadProfilePhoto(
     storedRef,
     displayUrl: publicUrl,
   });
-  const bucketReadableViaPublicUrl = await canReadPublicUrl(publicUrl);
+  const bucketReadableViaPublicUrl = false;
 
   let displayUrl: string | null = null;
   if (isNativeCapacitorApp()) {
     displayUrl = await getProfilePhotoSignedUrl(supabase, publicUrl, 3600);
-  } else if (bucketReadableViaPublicUrl) {
-    displayUrl = publicUrl;
   } else {
     displayUrl = await getProfilePhotoSignedUrl(supabase, publicUrl);
   }
 
   if (!displayUrl) {
     // Upload Storage réussi : l’aperçu est best-effort (HEAD/CORS WebView). On garde l’URL publique canonique.
-    displayUrl = publicUrl;
     SPLovePhotoLog.displayFailed({
       source: "uploadProfilePhoto.preview",
       userId,
       slot,
       objectPath,
       storedRef: publicUrl,
-      error: "preview_fallback_public_url",
+      error: "preview_signed_url_unavailable",
     });
-    console.warn(`${LOG} preview_fallback_public_url`, {
+    console.warn(`${LOG} preview_signed_url_unavailable`, {
       slot,
       publicUrl,
       uploadPath: uploadDataPath ?? objectPath,
@@ -593,7 +582,7 @@ export async function uploadProfilePhoto(
     publicUrl,
     facePhotoUrl,
     activityPhotoUrl,
-    displayUrlPrefix: displayUrl.slice(0, 72),
+    displayUrlPrefix: displayUrl?.slice(0, 72) ?? null,
     bucketReadableViaPublicUrl,
   });
 

@@ -55,6 +55,10 @@ import {
   normalizeSportPracticeLevel,
   sportPracticeLevelI18nKey,
 } from "../lib/sportPracticeLevel";
+import {
+  buildEditProfileSportRows,
+  replaceOwnProfileSports,
+} from "../lib/editProfileSportsPersistence";
 
 type SportOption = { id: string | number; name: string; slug?: string | null; category?: string | null };
 type LookingForValue =
@@ -813,47 +817,27 @@ export default function EditProfile() {
       setSavedGalleryUrls(nextSaved);
       setDraftGalleryUrls(nextSaved);
 
-      const { error: delErr } = await supabase
-        .from("profile_sports")
-        .delete()
-        .eq("profile_id", user.id);
-      if (delErr) {
-        console.error("[EditProfile] profile_sports delete error", {
+      const sportRows = buildEditProfileSportRows(user.id, selectedSportIds, sportLevelsById);
+      try {
+        await replaceOwnProfileSports(supabase, user.id, sportRows);
+      } catch (sportsErr) {
+        const err = sportsErr as {
+          code?: string;
+          message?: string;
+          details?: string;
+          hint?: string;
+        };
+        console.error("[EditProfile] profile_sports replace error", {
           profileId: user.id,
           selectedSportIds,
-          code: delErr.code,
-          message: delErr.message,
-          details: delErr.details,
-          hint: delErr.hint,
-          error: delErr,
+          rows: sportRows,
+          code: err?.code,
+          message: err?.message,
+          details: err?.details,
+          hint: err?.hint,
+          error: sportsErr,
         });
-        throw delErr;
-      }
-
-      if (selectedSportIds.length > 0) {
-        const rows = selectedSportIds.map((sportId) => ({
-          profile_id: user.id,
-          sport_id: sportId,
-          level: normalizeSportPracticeLevel(sportLevelsById[sportId]),
-          is_primary: false,
-        }));
-        if (rows.length > 0) {
-          rows[0] = { ...rows[0], is_primary: true };
-        }
-        const { error: insErr } = await supabase.from("profile_sports").insert(rows);
-        if (insErr) {
-          console.error("[EditProfile] profile_sports insert error", {
-            profileId: user.id,
-            selectedSportIds,
-            rows,
-            code: insErr.code,
-            message: insErr.message,
-            details: insErr.details,
-            hint: insErr.hint,
-            error: insErr,
-          });
-          throw insErr;
-        }
+        throw sportsErr;
       }
 
       const refetched = await refetchProfile();
