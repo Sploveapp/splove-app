@@ -1,6 +1,11 @@
 import {
+  contentHashesMatch,
   decideSlotPublication,
+  humanReviewPublicationGate,
+  isLatestSlotSubmission,
+  isSealedPublicationPath,
   objectPathFromStoredUrl,
+  sealedPublicationPath,
   slotRevertPatch,
   slotWritePatch,
 } from "./publishDecision.ts";
@@ -120,5 +125,64 @@ assert(shouldRevertAppliedStatus({
   ourResultId: "ours",
   hashMatches: false,
 }) === false, "on ne revient pas sur une décision plus récente");
+
+assert(isLatestSlotSubmission({ resultId: "new", latestResultId: "new" }) === true, "la dernière soumission est reconnue");
+assert(isLatestSlotSubmission({ resultId: "old", latestResultId: "new" }) === false, "une ancienne soumission n'est pas la dernière");
+
+const staleApprove = humanReviewPublicationGate({
+  decision: "approved",
+  resultId: "old",
+  latestResultId: "new",
+});
+assert(staleApprove.allow === false && staleApprove.error === "stale_submission", "approuver une ancienne photo est refusé");
+
+const staleReject = humanReviewPublicationGate({
+  decision: "rejected",
+  resultId: "old",
+  latestResultId: "new",
+});
+assert(staleReject.allow === true && staleReject.writeProfile === false, "refuser une ancienne ligne ne republie rien");
+
+const latestApprove = humanReviewPublicationGate({
+  decision: "approved",
+  resultId: "new",
+  latestResultId: "new",
+});
+assert(latestApprove.allow === true && latestApprove.writeProfile === true, "la dernière soumission peut être publiée");
+
+assert(contentHashesMatch("abc", "abc") === true, "empreintes identiques");
+assert(contentHashesMatch("abc", "abd") === false, "empreinte modifiée refusée");
+assert(contentHashesMatch("abc", null) === false, "empreinte absente refusée");
+
+const sealed = sealedPublicationPath(
+  "user-1",
+  2,
+  "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+  "0123456789abcdef0123456789abcdef",
+);
+assert(
+  sealed === "user-1/seal_s2_aaaaaaaabbbbccccddddeeeeeeeeeeee_0123456789abcdef",
+  "le chemin scellé lie titulaire, slot, résultat et empreinte",
+);
+assert(
+  isSealedPublicationPath(
+    "user-1",
+    2,
+    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "0123456789abcdef0123456789abcdef",
+    sealed,
+  ) === true,
+  "le chemin scellé est reconnu",
+);
+assert(
+  isSealedPublicationPath(
+    "user-1",
+    2,
+    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "0123456789abcdef0123456789abcdef",
+    "user-1/activity_other.jpg",
+  ) === false,
+  "un autre fichier n'est pas le chemin scellé",
+);
 
 console.log("profile photo publication rules ok");

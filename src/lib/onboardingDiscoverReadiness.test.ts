@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   collectProfileCriticalDataGaps,
+  computeStrictCompletionFlags,
   getDiscoverFeedIntegrityExclusionReasons,
   isDiscoverFeedProfileIntegrityOk,
   profileHasSportsWithValidLevels,
@@ -93,5 +94,23 @@ describe("onboardingDiscoverReadiness — complétion Discover / Move", () => {
     expect(reasons).toContain("missing_portrait_or_main_photo");
     expect(reasons).toContain("missing_onboarding_completed");
     expect(reasons).toContain("ghost_profile_completed_flag");
+  });
+
+  it("n'aligne les flags stricts que si les deux photos sont approved", () => {
+    expect(computeStrictCompletionFlags(completeProfileRow(), 2)).toEqual({
+      profile_completed: false,
+      onboarding_completed: false,
+      onboarding_done: false,
+    });
+    expect(
+      computeStrictCompletionFlags(
+        completeProfileRow({ photo1_status: "approved", photo2_status: "approved" }),
+        2,
+      ),
+    ).toEqual({
+      profile_completed: true,
+      onboarding_completed: true,
+      onboarding_done: true,
+    });
   });
 });

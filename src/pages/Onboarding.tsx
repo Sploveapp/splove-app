@@ -52,8 +52,14 @@ import {
   CTA_DISABLED_BG,
   TEXT_ON_BRAND,
 } from "../constants/theme";
-import { PHOTO_VERIFICATION_PLACEHOLDER } from "../constants";
 import { profilePhotoStoragePathFromPublicUrl } from "../lib/profilePhotoStoragePath";
+import {
+  bothPrimaryPhotosApproved,
+  decideOnboardingModeration,
+  omitClientPhotoModerationFields,
+  onboardingSubmitIncompleteFlags,
+  profilePhotosAwaitingModeration,
+} from "../lib/onboardingPhotoModeration";
 import { photoModerationHeadline, photoModerationRejectedDetail } from "../lib/photoModerationUi";
 import { invokeModeratePhoto } from "../services/photoModeration.service";
 import type { PhotoModerationStatus } from "../types/photoModeration.types";
@@ -78,7 +84,6 @@ import {
 import {
   auditOnboardingProfileForDiscover,
   auditProfileCriticalDataForDiscover,
-  computeStrictCompletionFlags,
   isProfileReadyForDiscover,
   messageForDiscoverReadinessGap,
 } from "../lib/onboardingDiscoverReadiness";
@@ -1634,6 +1639,9 @@ export default function Onboarding() {
     ) {
       return;
     }
+    if (profilePhotosAwaitingModeration(row)) {
+      setModerationSuccessNote(t("onboarding_moderation_pending_banner"));
+    }
     if (!profileReadyForCompletionFlags(row)) return;
 
     let cancelled = false;
@@ -1648,6 +1656,28 @@ export default function Onboarding() {
     });
     return () => {
       cancelled = true;
+    };
+  }, [authLoading, isProfileLoading, profile, refetchProfile, t, user?.id]);
+
+  /** Reprend la validation dès que la modération serveur approuve les photos, sans recommencer l'inscription. */
+  useEffect(() => {
+    if (!user?.id || authLoading || isProfileLoading) return;
+    if (!profile?.id || profile.id !== user.id) return;
+    const row = profile as Record<string, unknown>;
+    if (
+      row.profile_completed === true &&
+      row.onboarding_completed === true &&
+      row.onboarding_done === true
+    ) {
+      return;
+    }
+    if (!profilePhotosAwaitingModeration(row)) return;
+
+    const timer = window.setInterval(() => {
+      void refetchProfile();
+    }, 8000);
+    return () => {
+      window.clearInterval(timer);
     };
   }, [authLoading, isProfileLoading, profile, refetchProfile, user?.id]);
 
@@ -2606,54 +2636,53 @@ export default function Onboarding() {
         return;
       }
 
-      let slot1Status: PhotoModerationStatus = "approved";
-      let slot2Status: PhotoModerationStatus = "approved";
+      let slot1Status: PhotoModerationStatus | "pending" = "pending";
+      let slot2Status: PhotoModerationStatus | "pending" = "pending";
       let moderationRejected = false;
       let moderationUiReason: string | null = null;
 
-      if (!PHOTO_VERIFICATION_PLACEHOLDER) {
-        const path1 = profilePhotoStoragePathFromPublicUrl(portraitUrl);
-        const path2 = profilePhotoStoragePathFromPublicUrl(fullbodyUrl);
-        if (!path1 || !path2) {
-          setLoading(false);
-          setError(t("onboarding_error_photo_moderation_prep"));
-          return;
-        }
-        const m1 = await invokeModeratePhoto({
-          userId: authUserId,
-          photoSlot: 1,
-          storagePath: path1,
+      const path1 = profilePhotoStoragePathFromPublicUrl(portraitUrl);
+      const path2 = profilePhotoStoragePathFromPublicUrl(fullbodyUrl);
+      if (!path1 || !path2) {
+        setLoading(false);
+        setError(t("onboarding_error_photo_moderation_prep"));
+        return;
+      }
+      const m1 = await invokeModeratePhoto({
+        userId: authUserId,
+        photoSlot: 1,
+        storagePath: path1,
+      });
+      if (m1.error || !m1.data?.status) {
+        setLoading(false);
+        logDetailedError("photo moderation slot 1", m1.error ?? new Error("status missing"), {
+          response: m1,
         });
-        if (m1.error || !m1.data?.status) {
-          setLoading(false);
-          logDetailedError("photo moderation slot 1", m1.error ?? new Error("status missing"), {
-            response: m1,
-          });
-          setError(t("onboarding_error_photo_moderation_unavailable"));
-          return;
-        }
-        slot1Status = m1.data.status;
-        const m2 = await invokeModeratePhoto({
-          userId: authUserId,
-          photoSlot: 2,
-          storagePath: path2,
+        setError(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      slot1Status = m1.data.status;
+      const m2 = await invokeModeratePhoto({
+        userId: authUserId,
+        photoSlot: 2,
+        storagePath: path2,
+      });
+      if (m2.error || !m2.data?.status) {
+        setLoading(false);
+        logDetailedError("photo moderation slot 2", m2.error ?? new Error("status missing"), {
+          response: m2,
         });
-        if (m2.error || !m2.data?.status) {
-          setLoading(false);
-          logDetailedError("photo moderation slot 2", m2.error ?? new Error("status missing"), {
-            response: m2,
-          });
-          setError(t("onboarding_error_photo_moderation_unavailable"));
-          return;
-        }
-        slot2Status = m2.data.status;
-        moderationRejected = slot1Status === "rejected" || slot2Status === "rejected";
-        if (moderationRejected) {
-          moderationUiReason =
-            slot1Status === "rejected"
-              ? (m1.data.ui_reason_code ?? null)
-              : (m2.data.ui_reason_code ?? null);
-        }
+        setError(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      slot2Status = m2.data.status;
+      const moderationDecision = decideOnboardingModeration(slot1Status, slot2Status);
+      moderationRejected = moderationDecision === "rejected";
+      if (moderationRejected) {
+        moderationUiReason =
+          slot1Status === "rejected"
+            ? (m1.data.ui_reason_code ?? null)
+            : (m2.data.ui_reason_code ?? null);
       }
 
       const submitCityFinal = normalizeProfileCityForStorage(obLocCity);
@@ -2678,18 +2707,16 @@ export default function Onboarding() {
         return;
       }
 
-      const moderationAllowsComplete = PHOTO_VERIFICATION_PLACEHOLDER || !moderationRejected;
-
       let moderationBanner: string | null = null;
-      if (!PHOTO_VERIFICATION_PLACEHOLDER && moderationAllowsComplete) {
+      if (!moderationRejected) {
         moderationBanner =
-          slot1Status === "pending_review" || slot2Status === "pending_review"
+          moderationDecision === "pending"
             ? t("onboarding_moderation_pending_banner")
             : t("onboarding_moderation_approved_banner");
       }
       setModerationSuccessNote(moderationBanner);
 
-      /** `canSubmit` + étapes locales ont déjà validé le formulaire ; on aligne toujours les trois flags métier finaux. */
+      /** `canSubmit` + étapes locales ont déjà validé le formulaire ; les flags finaux restent false jusqu'à l'approbation serveur des deux photos. */
       const nowIso = new Date().toISOString();
       const intentDbValue = dbIntentFromUiIntent(intent);
 
@@ -2781,14 +2808,10 @@ export default function Onboarding() {
         return;
       }
 
-      const completionFlags = computeStrictCompletionFlags(
-        profilePayloadBase,
-        selectedSportIds.length,
-      );
-      const profilePayload: Record<string, unknown> = {
+      const profilePayload: Record<string, unknown> = omitClientPhotoModerationFields({
         ...profilePayloadBase,
-        ...completionFlags,
-      };
+        ...onboardingSubmitIncompleteFlags(),
+      });
 
       OnboardingFlowLog.finalSubmitPayload({
         id: authUserId,
@@ -2796,12 +2819,7 @@ export default function Onboarding() {
         onboarding_step: "completed",
       });
 
-      if (PHOTO_VERIFICATION_PLACEHOLDER) {
-        profilePayload.photo1_status = "approved";
-        profilePayload.photo2_status = "approved";
-      }
-
-      if (!PHOTO_VERIFICATION_PLACEHOLDER && moderationRejected) {
+      if (moderationRejected) {
         const detail = photoModerationRejectedDetail(moderationUiReason);
         setPhotoStepError(
           detail
@@ -2817,7 +2835,14 @@ export default function Onboarding() {
         };
         let { error: bailErr } = await supabase
           .from("profiles")
-          .upsert({ ...failPayload, id: authUserId }, { onConflict: "id" });
+          .upsert(
+            {
+              ...omitClientPhotoModerationFields(failPayload),
+              ...onboardingSubmitIncompleteFlags(),
+              id: authUserId,
+            },
+            { onConflict: "id" },
+          );
         if (bailErr) {
           const missingColumns = getMissingOptionalProfileColumns(bailErr);
           if (missingColumns.length > 0) {
@@ -2829,7 +2854,14 @@ export default function Onboarding() {
             const failPayloadFallback = stripOptionalProfileColumnsFromPayload(failPayload, missingColumns);
             ({ error: bailErr } = await supabase
               .from("profiles")
-              .upsert({ ...failPayloadFallback, id: authUserId }, { onConflict: "id" }));
+              .upsert(
+                {
+                  ...omitClientPhotoModerationFields(failPayloadFallback),
+                  ...onboardingSubmitIncompleteFlags(),
+                  id: authUserId,
+                },
+                { onConflict: "id" },
+              ));
           }
         }
         if (bailErr) {
@@ -2881,7 +2913,8 @@ export default function Onboarding() {
           .from("profiles")
           .upsert(
             {
-              ...payloadForUpsert,
+              ...omitClientPhotoModerationFields(payloadForUpsert),
+              ...onboardingSubmitIncompleteFlags(),
               id: authUserId,
             },
             { onConflict: "id" }
@@ -2936,7 +2969,8 @@ export default function Onboarding() {
           });
           const upsertOnlyCheck = await supabase.from("profiles").upsert(
             {
-              ...payloadForUpsert,
+              ...omitClientPhotoModerationFields(payloadForUpsert),
+              ...onboardingSubmitIncompleteFlags(),
               id: authUserId,
             },
             { onConflict: "id" }
@@ -3053,18 +3087,6 @@ export default function Onboarding() {
         return;
       }
 
-      const completionWrite = await ensureOnboardingCompletionInProfile(
-        supabase,
-        authUserId,
-        acceptTerms ? nowIso : new Date().toISOString(),
-        "Onboarding.submit.postUpsert",
-      );
-      if (completionWrite.error) {
-        console.error("[Onboarding submit] ensureOnboardingCompletionInProfile failed", completionWrite.error);
-        setError(t("onboarding_error_profile_gate"));
-        return;
-      }
-
       const validSportIds = Array.from(new Set(await resolveSelectedSportIdsForPersistence()));
       console.log("SPORTS_PERSIST_START", selectedSports.map((s) => s.name));
 
@@ -3121,6 +3143,30 @@ export default function Onboarding() {
         });
       } else {
         console.log("SPORTS_PERSIST_RESULT", { inserted: 0, ids: [], error: null });
+      }
+
+      const storedAfterModeration = await supabase
+        .from("profiles")
+        .select("photo1_status, photo2_status, portrait_url, fullbody_url")
+        .eq("id", authUserId)
+        .maybeSingle();
+      const storedPhotoRow = (storedAfterModeration.data ?? null) as Record<string, unknown> | null;
+      if (!bothPrimaryPhotosApproved(storedPhotoRow)) {
+        setModerationSuccessNote(t("onboarding_moderation_pending_banner"));
+        await refetchProfile();
+        return;
+      }
+
+      const completionWrite = await ensureOnboardingCompletionInProfile(
+        supabase,
+        authUserId,
+        acceptTerms ? nowIso : new Date().toISOString(),
+        "Onboarding.submit.postUpsert",
+      );
+      if (completionWrite.error) {
+        console.error("[Onboarding submit] ensureOnboardingCompletionInProfile failed", completionWrite.error);
+        setError(t("onboarding_error_profile_gate"));
+        return;
       }
 
       let profileReloadRow: Record<string, unknown> | null = null;

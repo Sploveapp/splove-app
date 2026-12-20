@@ -1222,12 +1222,21 @@ const fr = {
   edit_profile_photos_min_two: "Ton profil doit conserver au moins 2 photos.",
   edit_profile_photos_set_primary: "Photo principale",
   edit_profile_photos_add_slot: "Ajouter une photo",
+  edit_profile_photos_count:
+    "{{submitted}} transmises · {{approved}} approuvées / {{max}}",
+  edit_profile_photo_status_approved: "Approuvée",
+  edit_profile_photo_status_pending: "En cours de vérification",
+  edit_profile_photo_status_rejected: "Refusée",
+  edit_profile_photo_pending_unpublished:
+    "En cours de vérification — photo non publiée",
+  edit_profile_moderation_pending_banner:
+    "Ta photo est en cours de vérification. Tu n'as pas besoin de la renvoyer. Elle sera publiée dès son approbation.",
   onboarding_err_geo_unavailable: "Position indisponible. Tu peux saisir ta ville manuellement.",
   onboarding_error_age_gate: "SPLove est réservé aux personnes de 18 ans ou plus.",
   onboarding_error_photo_moderation_prep: "Impossible de préparer la vérification des photos. Réessaie.",
   onboarding_error_photo_moderation_unavailable: "Vérification photo indisponible.",
   onboarding_moderation_pending_banner:
-    "Tes photos sont en cours de vérification. Tu peux continuer — ta fiche Discover s'affichera une fois validée.",
+    "Tes photos sont en cours de vérification. Tu n'as pas besoin de recommencer l'inscription : la validation reprendra dès qu'elles seront approuvées.",
   onboarding_moderation_approved_banner: "Photo validée.",
   onboarding_error_profile_save: "Erreur lors de l'enregistrement du profil.",
   onboarding_error_profile_incomplete: "Réponse serveur incomplète après enregistrement. Réessaie.",

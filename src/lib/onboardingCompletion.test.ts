@@ -83,6 +83,37 @@ describe("profileReadyForCompletionFlags", () => {
     ).toBe(false);
   });
 
+  it("ne traite pas des statuts nuls ou absents comme une approbation", () => {
+    expect(
+      profileReadyForCompletionFlags({
+        ...READY_ROW,
+        photo1_status: null,
+        photo2_status: null,
+      }),
+    ).toBe(false);
+    const withoutStatuses = { ...READY_ROW } as Record<string, unknown>;
+    delete withoutStatuses.photo1_status;
+    delete withoutStatuses.photo2_status;
+    expect(profileReadyForCompletionFlags(withoutStatuses)).toBe(false);
+  });
+
+  it("ne valide pas tant que la modération est pending ou pending_review", () => {
+    expect(
+      profileReadyForCompletionFlags({
+        ...READY_ROW,
+        photo1_status: "pending",
+        photo2_status: "pending",
+      }),
+    ).toBe(false);
+    expect(
+      profileReadyForCompletionFlags({
+        ...READY_ROW,
+        photo1_status: "approved",
+        photo2_status: "pending_review",
+      }),
+    ).toBe(false);
+  });
+
   it("valide lorsque tous les contrôles obligatoires passent", () => {
     expect(profileReadyForCompletionFlags(READY_ROW)).toBe(true);
   });
@@ -95,6 +126,31 @@ describe("profileReadyForCompletionFlags", () => {
           eq: () => ({
             maybeSingle: async () => ({
               data: { ...READY_ROW, latitude: null, longitude: null },
+              error: null,
+            }),
+          }),
+        }),
+        upsert,
+      }),
+    };
+    const result = await ensureOnboardingCompletionInProfile(
+      client as never,
+      "user-1",
+      "2026-10-11T00:00:00.000Z",
+      "test",
+    );
+    expect(result.error?.message).toBe("profile_not_ready_for_completion");
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("n'écrit rien tant que les photos stockées ne sont pas approved", async () => {
+    const upsert = vi.fn();
+    const client = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { ...READY_ROW, photo1_status: "pending", photo2_status: "pending" },
               error: null,
             }),
           }),

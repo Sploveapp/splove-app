@@ -4,6 +4,7 @@ import { OnboardingFlowLog } from "./onboardingFlowLog";
 import { profileRowHasCanonicalPhotos } from "./onboardingProfilePhotos";
 import { buildLegalAcceptancePayload } from "./legalDocumentAcceptance";
 import { collectProfileCriticalDataGaps } from "./onboardingDiscoverReadiness";
+import { bothPrimaryPhotosApproved } from "./onboardingPhotoModeration";
 
 const ONBOARDING_COMPLETION_SELECT_TIERS = [
   "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url, onboarding_sports_count",
@@ -19,24 +20,15 @@ export type OnboardingCompletionWriteResult = {
   error: { message?: string } | null;
 };
 
-function photosApprovedForCompletion(row: Record<string, unknown>): boolean {
-  const slot1 = row.photo1_status;
-  const slot2 = row.photo2_status;
-  if (slot1 == null && slot2 == null) return true;
-  return (
-    String(slot1 ?? "").trim().toLowerCase() === "approved" &&
-    String(slot2 ?? "").trim().toLowerCase() === "approved"
-  );
-}
-
 /**
  * Les trois indicateurs ne passent à true que si les champs obligatoires sont là
- * et que les deux photos sont approuvées. N'écrit rien si ce n'est pas le cas.
+ * et que les deux photos sont réellement approuvées côté serveur.
+ * Des statuts nuls, absents, pending ou pending_review ne valent pas approbation.
  */
 export function profileReadyForCompletionFlags(row: Record<string, unknown> | null): boolean {
   if (!row) return false;
   if (!profileRowHasCanonicalPhotos(row)) return false;
-  if (!photosApprovedForCompletion(row)) return false;
+  if (!bothPrimaryPhotosApproved(row)) return false;
   const sports = Number(row.onboarding_sports_count ?? 0);
   const sportsCount = Number.isFinite(sports) ? sports : 0;
   return collectProfileCriticalDataGaps(row, sportsCount).length === 0;

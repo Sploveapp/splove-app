@@ -11,8 +11,10 @@ import {
   APP_TEXT_MUTED,
   BRAND_BG,
   CTA_DISABLED_BG,
+  PHOTO_PENDING_AMBER,
   TEXT_ON_BRAND,
 } from "../constants/theme";
+import { IconClock } from "../components/ui/Icon";
 import {
   SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
@@ -43,10 +45,18 @@ import {
   countPersistedGalleryPhotos,
   createEmptyOnboardingPhotoGallery,
   findRemovedGalleryPhotos,
-  normalizeGalleryUrls,
   ONBOARDING_MIN_PHOTOS,
   orderedPhotoRefsFromProfileRow,
 } from "../lib/onboardingPhotoGallery";
+import {
+  combineEditProfileModerationOutcomes,
+  galleryStorageRefsSafeToDelete,
+  interpretEditProfileModerationResult,
+  mandatoryPhotoSlotsNeedingModeration,
+  storagePathForMandatoryPhoto,
+} from "../lib/editProfilePhotoModeration";
+import { invokeModeratePhoto } from "../services/photoModeration.service";
+import { photoModerationHeadline, photoModerationRejectedDetail } from "../lib/photoModerationUi";
 import { EditProfilePhotoGallery } from "../components/profile/EditProfilePhotoGallery";
 import { sportPictogramForSlug } from "../lib/onboardingSportsQuickPick";
 import {
@@ -59,6 +69,12 @@ import {
   buildEditProfileSportRows,
   replaceOwnProfileSports,
 } from "../lib/editProfileSportsPersistence";
+import {
+  hydrateEditProfilePhotoStatus,
+  isEditProfilePhotoAwaitingReview,
+  omitUnpublishedMandatoryPhotoFields,
+  type EditProfileMandatoryStatus,
+} from "../lib/editProfilePhotoStatus";
 
 type SportOption = { id: string | number; name: string; slug?: string | null; category?: string | null };
 type LookingForValue =
@@ -233,6 +249,9 @@ export default function EditProfile() {
 
   const [savedGalleryUrls, setSavedGalleryUrls] = useState<string[]>(createEmptyOnboardingPhotoGallery);
   const [draftGalleryUrls, setDraftGalleryUrls] = useState<string[]>(createEmptyOnboardingPhotoGallery);
+  const [slot1Status, setSlot1Status] = useState<EditProfileMandatoryStatus | null>(null);
+  const [slot2Status, setSlot2Status] = useState<EditProfileMandatoryStatus | null>(null);
+  const [photoStatusReady, setPhotoStatusReady] = useState(false);
   const [photoUploadingSlotIndex, setPhotoUploadingSlotIndex] = useState<number | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
 
@@ -622,6 +641,7 @@ export default function EditProfile() {
 
   useEffect(() => {
     galleryHydratedRef.current = false;
+    setPhotoStatusReady(false);
   }, [user?.id]);
 
   useEffect(() => {
@@ -646,7 +666,35 @@ export default function EditProfile() {
       setBodyUrl(bodyFromDb);
     }
     setSportMatchPreference(parseSportMatchPreference((profile as Record<string, unknown>).sport_match_preference));
-  }, [profile, portraitFile, bodyFile]);
+    if (!user?.id) return;
+    let cancelled = false;
+    void hydrateEditProfilePhotoStatus(supabase, user.id, galleryFromRow)
+      .then((snapshot) => {
+        if (cancelled) return;
+        setSlot1Status(snapshot.slot1.status);
+        setSlot2Status(snapshot.slot2.status);
+        setSavedGalleryUrls(snapshot.gallery);
+        setDraftGalleryUrls((current) => {
+          const draftHasLocalEdit = current.some(
+            (url, index) => url.trim() && url.trim() !== (galleryFromRow[index] ?? "").trim(),
+          );
+          return draftHasLocalEdit ? current : snapshot.gallery;
+        });
+        setPhotoStatusReady(true);
+        if (
+          isEditProfilePhotoAwaitingReview(snapshot.slot1.status) ||
+          isEditProfilePhotoAwaitingReview(snapshot.slot2.status)
+        ) {
+          setMessage((current) => current ?? t("edit_profile_moderation_pending_banner"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPhotoStatusReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, portraitFile, bodyFile, user?.id, t]);
 
   useEffect(() => {
     if (!portraitFile) {
@@ -773,6 +821,21 @@ export default function EditProfile() {
         return;
       }
 
+      const changedMandatorySlots = mandatoryPhotoSlotsNeedingModeration(
+        savedGalleryUrls,
+        draftGalleryUrls,
+      );
+      const moderationJobs: { slot: 1 | 2; storagePath: string }[] = [];
+      for (const slot of changedMandatorySlots) {
+        const storagePath = storagePathForMandatoryPhoto(draftGalleryUrls[slot - 1]);
+        if (!storagePath) {
+          setMessage(t("onboarding_error_photo_moderation_prep"));
+          setLoading(false);
+          return;
+        }
+        moderationJobs.push({ slot, storagePath });
+      }
+
       const profileUpdate: Record<string, unknown> = {
         intent: mapUiIntentToDb(intent),
         looking_for: lookingFor.length ? lookingFor.join(",") : null,
@@ -784,10 +847,11 @@ export default function EditProfile() {
 
       const { id: _galleryId, ...galleryFields } = galleryPayload;
       Object.assign(profileUpdate, galleryFields);
+      const safeProfileUpdate = omitUnpublishedMandatoryPhotoFields(profileUpdate);
 
       const { data: updatedRow, error: profileError } = await supabase
         .from("profiles")
-        .update(profileUpdate)
+        .update(safeProfileUpdate)
         .eq("id", user.id)
         .select("id, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, avatar_url")
         .single();
@@ -805,17 +869,18 @@ export default function EditProfile() {
         throw profileError ?? new Error(t("edit_profile_save_error"));
       }
 
-      const removedRefs = findRemovedGalleryPhotos(savedGalleryUrls, draftGalleryUrls);
-      for (const ref of removedRefs) {
-        const objectPath = profilePhotoObjectPathFromStoredValue(ref);
-        if (objectPath) {
-          await removeBrokenProfilePhotoObject(supabase, objectPath);
-        }
+      const moderationOutcomes: ReturnType<typeof interpretEditProfileModerationResult>[] = [];
+      for (const job of moderationJobs) {
+        const result = await invokeModeratePhoto({
+          userId: user.id,
+          photoSlot: job.slot,
+          storagePath: job.storagePath,
+        });
+        moderationOutcomes.push(interpretEditProfileModerationResult(result));
       }
-
-      const nextSaved = normalizeGalleryUrls(draftGalleryUrls);
-      setSavedGalleryUrls(nextSaved);
-      setDraftGalleryUrls(nextSaved);
+      const moderationOutcome = moderationJobs.length
+        ? combineEditProfileModerationOutcomes(moderationOutcomes)
+        : { kind: "approved" as const };
 
       const sportRows = buildEditProfileSportRows(user.id, selectedSportIds, sportLevelsById);
       try {
@@ -844,14 +909,53 @@ export default function EditProfile() {
 
       invalidateProfilePhotoDisplayCaches("edit_profile_gallery_save");
 
-      const baseRow = (refetched ?? profile ?? { id: user.id }) as Record<string, unknown>;
-      commitProfileRow(
-        mergeProfileScreenRowPreservingPhotos(baseRow, updatedRow as Record<string, unknown>),
+      const refetchedRow = (refetched ?? profile ?? { id: user.id }) as Record<string, unknown>;
+      const liveRow = mergeProfileScreenRowPreservingPhotos(
+        updatedRow as Record<string, unknown>,
+        refetchedRow,
       );
+      commitProfileRow(liveRow);
 
+      const liveGallery = orderedPhotoRefsFromProfileRow(liveRow);
+      const statusSnapshot = await hydrateEditProfilePhotoStatus(supabase, user.id, liveGallery);
+      const removedRefs = galleryStorageRefsSafeToDelete(
+        findRemovedGalleryPhotos(savedGalleryUrls, draftGalleryUrls),
+        statusSnapshot.gallery,
+      );
+      for (const ref of removedRefs) {
+        const objectPath = profilePhotoObjectPathFromStoredValue(ref);
+        if (objectPath) {
+          await removeBrokenProfilePhotoObject(supabase, objectPath);
+        }
+      }
+
+      setSlot1Status(statusSnapshot.slot1.status);
+      setSlot2Status(statusSnapshot.slot2.status);
+      setPhotoStatusReady(true);
+      setSavedGalleryUrls(statusSnapshot.gallery);
+      setDraftGalleryUrls(statusSnapshot.gallery);
       setPortraitFile(null);
       setBodyFile(null);
       setPhotoError(null);
+
+      if (moderationOutcome.kind === "api_error") {
+        setMessage(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      if (moderationOutcome.kind === "rejected") {
+        const detail = photoModerationRejectedDetail(moderationOutcome.uiReasonCode);
+        setMessage(
+          detail
+            ? `${photoModerationHeadline("rejected")} — ${detail}.`
+            : photoModerationHeadline("rejected"),
+        );
+        return;
+      }
+      if (moderationOutcome.kind === "pending") {
+        setMessage(t("edit_profile_moderation_pending_banner"));
+        return;
+      }
+
       navigate("/move", { replace: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("edit_profile_save_error");
@@ -1056,6 +1160,9 @@ export default function EditProfile() {
               photoError={photoError}
               onPhotoError={setPhotoError}
               disabled={loading}
+              slot1Status={slot1Status}
+              slot2Status={slot2Status}
+              photoStatusReady={photoStatusReady}
             />
           ) : null}
         </section>
@@ -1081,7 +1188,39 @@ export default function EditProfile() {
             {loading ? t("loading") : t("save")}
           </button>
         </div>
-        {message ? <p style={{ margin: "10px 2px 0", color: APP_TEXT_MUTED, fontSize: 13 }}>{message}</p> : null}
+        {message ? (
+          message === t("edit_profile_moderation_pending_banner") ? (
+            <p
+              style={{
+                margin: "10px 2px 0",
+                color: PHOTO_PENDING_AMBER,
+                fontSize: 13,
+                fontWeight: 600,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                lineHeight: 1.4,
+              }}
+            >
+              <IconClock size={15} color={PHOTO_PENDING_AMBER} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{message}</span>
+            </p>
+          ) : (
+            <p
+              style={{
+                margin: "10px 2px 0",
+                color:
+                  message === photoModerationHeadline("rejected") ||
+                  message.startsWith(`${photoModerationHeadline("rejected")} —`)
+                    ? BRAND_BG
+                    : APP_TEXT_MUTED,
+                fontSize: 13,
+              }}
+            >
+              {message}
+            </p>
+          )
+        ) : null}
       </main>
     </div>
   );

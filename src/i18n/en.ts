@@ -1203,12 +1203,21 @@ const en = {
   edit_profile_photos_min_two: "Your profile must keep at least 2 photos.",
   edit_profile_photos_set_primary: "Set as main",
   edit_profile_photos_add_slot: "Add a photo",
+  edit_profile_photos_count:
+    "{{submitted}} submitted · {{approved}} approved / {{max}}",
+  edit_profile_photo_status_approved: "Approved",
+  edit_profile_photo_status_pending: "Under review",
+  edit_profile_photo_status_rejected: "Rejected",
+  edit_profile_photo_pending_unpublished:
+    "Under review — photo not published",
+  edit_profile_moderation_pending_banner:
+    "Your photo is under review. You do not need to send it again. It will be published once approved.",
   onboarding_err_geo_unavailable: "Location unavailable — enter your city manually.",
   onboarding_error_age_gate: "SPLove is for people 18+.",
   onboarding_error_photo_moderation_prep: "We couldn't set up photo checks. Please try again.",
   onboarding_error_photo_moderation_unavailable: "Photo check is unavailable right now.",
   onboarding_moderation_pending_banner:
-    "Your photos are being reviewed. You can continue; your Discover card appears after approval.",
+    "Your photos are being reviewed. You do not need to restart signup: validation will resume once they are approved.",
   onboarding_moderation_approved_banner: "Photo approved.",
   onboarding_error_profile_save: "We couldn't save your profile.",
   onboarding_error_profile_incomplete: "Incomplete server response. Please try again.",

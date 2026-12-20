@@ -13,6 +13,10 @@ export const BRAND_BG_HOVER = "#E11D2E";
 export const TEXT_ON_BRAND = "rgba(255, 255, 255, 0.98)";
 /** CTA principal désactivé — neutre, sans rouge atténué */
 export const CTA_DISABLED_BG = "#3A3A42";
+/** Photo en cours de vérification */
+export const PHOTO_PENDING_AMBER = "#FFB547";
+/** Photo approuvée */
+export const PHOTO_APPROVED_GREEN = "#34D399";
 
 /** Surfaces (header, zones structurées) — aligné carte */
 export const ANTHRACITE_BG = APP_CARD;

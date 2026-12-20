@@ -1,4 +1,5 @@
 import { isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
+import { bothPrimaryPhotosApproved } from "./onboardingPhotoModeration";
 import { hasValidSportPracticeLevel } from "./sportPracticeLevel";
 
 /**
@@ -225,7 +226,9 @@ export function computeStrictCompletionFlags(
   onboarding_completed: boolean;
   onboarding_done: boolean;
 } {
-  const ok = collectProfileCriticalDataGaps(profileRow, profileSportsRowCount).length === 0;
+  const ok =
+    bothPrimaryPhotosApproved(profileRow) &&
+    collectProfileCriticalDataGaps(profileRow, profileSportsRowCount).length === 0;
   return {
     profile_completed: ok,
     onboarding_completed: ok,

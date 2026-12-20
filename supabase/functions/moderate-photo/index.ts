@@ -2,10 +2,10 @@ import "@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildInternalNormalizedScores } from "./normalizedScores.ts";
 import {
+  contentHashesMatch,
   decideSlotPublication,
   objectPathFromStoredUrl,
-  slotRevertPatch,
-  slotWritePatch,
+  sealedPublicationPath,
   type SlotSnapshot,
 } from "./publishDecision.ts";
 import {
@@ -47,6 +47,18 @@ type ProfileSlotRow = {
   body_rejection_code: string | null;
   moderation_strikes_count: number | null;
 };
+
+async function claimSealedOwner(
+  admin: SupabaseClient,
+  storagePath: string,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc("claim_sealed_profile_photo_owner", {
+    p_storage_path: storagePath,
+    p_user_id: userId,
+  });
+  return !error && Boolean(data && typeof data === "object" && (data as { ok?: unknown }).ok === true);
+}
 
 function storedObjectRef(supabaseUrl: string, storagePath: string): string {
   const base = supabaseUrl.replace(/\/$/, "");
@@ -256,36 +268,7 @@ Deno.serve(async (req) => {
     candidatePath: storagePath,
   });
 
-  const { data: inserted, error: insErr } = await admin
-    .from("photo_moderation_results")
-    .insert({
-      user_id: userId,
-      photo_slot: photoSlot,
-      storage_path: storagePath,
-      status: decisionBand,
-      provider,
-      provider_labels: {
-        normalized: buildInternalNormalizedScores(labels, photoSlot),
-        provider_response: providerPayload,
-        provider_code: providerCode,
-        content_sha256: first.sha256,
-        content_sha256_before_write: "error" in second ? null : second.sha256,
-        bytes_unchanged: hashMatches,
-        profile_path_match: pathMatches,
-        publication: publication.kind,
-      },
-      risk_score: scored.riskScore,
-      decision_reason: decisionReason,
-    })
-    .select("id")
-    .single();
-
-  if (insErr || !inserted?.id) {
-    console.error("[moderate-photo] insert result", insErr);
-    return jsonResponse({ error: "persist_result_failed" }, 500);
-  }
-  const resultId = String(inserted.id);
-
+  const resultId = crypto.randomUUID();
   const previous: SlotSnapshot = {
     status: observedStatus,
     portrait_url: profile.portrait_url,
@@ -300,55 +283,108 @@ Deno.serve(async (req) => {
     body_rejection_code: profile.body_rejection_code,
     moderation_strikes_count: typeof profile.moderation_strikes_count === "number" ? profile.moderation_strikes_count : 0,
   };
-  const patch = slotWritePatch({
-    publication,
-    photoSlot,
-    storedRef: storedObjectRef(supabaseUrl, storagePath),
-    rejectionCode: rejectionCodeFromUi(scored.uiReasonCode),
-    previousStrikes: previous.moderation_strikes_count,
-  });
 
-  let profileUpdated = false;
-  let appliedStatus: DecisionBand | null = null;
-  let revertedAfterWrite = false;
-  const statusColumn = photoSlot === 1 ? "photo1_status" : "photo2_status";
-  const urlColumn = photoSlot === 1 ? "portrait_url" : "fullbody_url";
-
-  if (patch && publication.kind !== "keep") {
-    let update = admin
-      .from("profiles")
-      .update(patch)
-      .eq("id", userId)
-      .eq(statusColumn, observedStatus ?? "pending");
-    update = observedUrl == null ? update.is(urlColumn, null) : update.eq(urlColumn, observedUrl);
-    const { data: updated, error: upErr } = await update.select("id").maybeSingle();
-
-    if (upErr) {
-      console.error("[moderate-photo] profile update", upErr);
-      return jsonResponse({
-        error: "profile_update_failed",
-        status: "pending_review",
-        decision_status: decisionBand,
-        profile_updated: false,
-        retryable: true,
-      }, 500);
+  let publishPath: string | null = null;
+  let publishUrl: string | null = null;
+  if (decisionBand === "approved" && publication.kind !== "keep" && hashMatches) {
+    const { error: registerErr } = await admin.rpc("register_photo_moderation_submission_for_seal", {
+      p_result_id: resultId,
+      p_user_id: userId,
+      p_photo_slot: photoSlot,
+      p_storage_path: storagePath,
+      p_status: decisionBand,
+      p_sha256: first.sha256,
+    });
+    if (registerErr) {
+      return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
     }
-    profileUpdated = Boolean(updated?.id);
-    appliedStatus = profileUpdated ? publication.status : null;
+    publishPath = sealedPublicationPath(userId, photoSlot, resultId, first.sha256);
+    const { error: sealErr } = await admin.storage.from(BUCKET).upload(
+      publishPath,
+      new Blob([first.bytes], { type: first.mime }),
+      {
+        contentType: first.mime,
+        upsert: false,
+      },
+    );
+    if (sealErr) {
+      const existing = await downloadPhoto(admin, publishPath);
+      if ("error" in existing || existing.sha256 !== first.sha256) {
+        return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
+      }
+    } else {
+      const sealed = await downloadPhoto(admin, publishPath);
+      if ("error" in sealed || sealed.sha256 !== first.sha256) {
+        return jsonResponse({ error: "hash_mismatch", profile_updated: false }, 409);
+      }
+    }
+    const claimed = await claimSealedOwner(admin, publishPath, userId);
+    if (!claimed) {
+      return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
+    }
+    publishUrl = storedObjectRef(supabaseUrl, publishPath);
   }
 
-  // Fenêtre restante : les octets peuvent changer entre la 2e empreinte et le commit.
+  const writeProfile = publication.kind !== "keep";
+  const { data: committed, error: commitErr } = await admin.rpc("moderate_photo_commit", {
+    p_result_id: resultId,
+    p_user_id: userId,
+    p_photo_slot: photoSlot,
+    p_storage_path: storagePath,
+    p_status: decisionBand,
+    p_provider: provider,
+    p_provider_labels: {
+      normalized: buildInternalNormalizedScores(labels, photoSlot),
+      provider_response: providerPayload,
+      provider_code: providerCode,
+      content_sha256: first.sha256,
+      content_sha256_before_write: "error" in second ? null : second.sha256,
+      bytes_unchanged: hashMatches,
+      profile_path_match: pathMatches,
+      publication: publication.kind,
+    },
+    p_risk_score: scored.riskScore,
+    p_decision_reason: decisionReason,
+    p_publish_storage_path: publishPath,
+    p_publish_url: publishUrl,
+    p_expected_status: observedStatus ?? "pending",
+    p_expected_url: observedUrl,
+    p_write_profile: writeProfile,
+    p_profile_status: publication.kind === "keep" ? null : publication.status,
+    p_rejection_code: rejectionCodeFromUi(scored.uiReasonCode),
+    p_previous_strikes: previous.moderation_strikes_count,
+  });
+  if (commitErr) {
+    console.error("[moderate-photo] commit", commitErr);
+    return jsonResponse({
+      error: "persist_result_failed",
+      status: "pending_review",
+      decision_status: decisionBand,
+      profile_updated: false,
+      retryable: true,
+    }, 500);
+  }
+
+  let profileUpdated = Boolean(
+    committed && typeof committed === "object" && (committed as { profile_updated?: unknown }).profile_updated,
+  );
+  let appliedStatus: DecisionBand | null = profileUpdated && publication.kind !== "keep"
+    ? publication.status
+    : null;
+  let revertedAfterWrite = false;
+
   if (profileUpdated && appliedStatus && appliedStatus !== "pending_review" && publication.kind !== "keep") {
-    const third = await downloadPhoto(admin, storagePath);
-    const stillSame = !("error" in third) && third.sha256 === first.sha256;
+    const checkedPath = publishPath ?? storagePath;
+    const third = await downloadPhoto(admin, checkedPath);
+    const stillSame = !("error" in third) && contentHashesMatch(first.sha256, third.sha256);
     if (!stillSame) {
       const { data: latest } = await admin
         .from("photo_moderation_results")
         .select("id")
         .eq("user_id", userId)
         .eq("photo_slot", photoSlot)
-        .eq("storage_path", storagePath)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(1)
         .maybeSingle();
       const latestId = latest?.id ? String(latest.id) : null;
@@ -358,25 +394,25 @@ Deno.serve(async (req) => {
         ourResultId: resultId,
         hashMatches: false,
       })) {
-        const revertPatch = slotRevertPatch({ photoSlot, publication, previous });
-        const writtenUrl = publication.kind === "publish"
-          ? storedObjectRef(supabaseUrl, storagePath)
-          : observedUrl;
-        let revert = admin
-          .from("profiles")
-          .update(revertPatch)
-          .eq("id", userId)
-          .eq(statusColumn, appliedStatus);
-        revert = writtenUrl == null ? revert.is(urlColumn, null) : revert.eq(urlColumn, writtenUrl);
-        const { data: reverted } = await revert.select("id").maybeSingle();
-        if (reverted?.id) {
+        const writtenUrl = publishUrl ?? observedUrl;
+        const { error: revertErr } = await admin.rpc("moderate_photo_revert_bytes_changed", {
+          p_result_id: resultId,
+          p_expected_status: appliedStatus,
+          p_expected_url: writtenUrl,
+          p_restore_status: previous.status,
+          p_restore_url: photoSlot === 1 ? previous.portrait_url : previous.fullbody_url,
+          p_restore_main_url: previous.main_photo_url,
+          p_restore_avatar_url: previous.avatar_url,
+          p_restore_path: photoSlot === 1 ? previous.portrait_path : previous.fullbody_path,
+          p_restore_path_2: previous.photo2_path,
+          p_restore_path_3: previous.activity_photo_path,
+          p_restore_path_4: null,
+          p_restore_rejection: photoSlot === 1 ? previous.portrait_rejection_code : previous.body_rejection_code,
+        });
+        if (!revertErr) {
           revertedAfterWrite = true;
           profileUpdated = false;
           appliedStatus = "pending_review";
-          await admin
-            .from("photo_moderation_results")
-            .update({ status: "pending_review", decision_reason: "bytes_changed_after_write" })
-            .eq("id", resultId);
         }
       }
     }

@@ -139,6 +139,59 @@ export function slotRevertPatch(input: {
   return { photo2_status: "pending_review", body_rejection_code: null };
 }
 
+/** True uniquement si ce résultat est encore la dernière soumission du slot. */
+export function isLatestSlotSubmission(input: {
+  resultId: string;
+  latestResultId: string | null;
+}): boolean {
+  const resultId = input.resultId.trim();
+  const latestResultId = typeof input.latestResultId === "string" ? input.latestResultId.trim() : "";
+  return Boolean(resultId) && resultId === latestResultId;
+}
+
+/**
+ * Une approbation humaine ne publie jamais une ancienne photo
+ * lorsqu'une soumission plus récente existe pour le même slot.
+ * Un refus d'une ancienne ligne peut clôturer le résultat sans toucher le profil.
+ */
+export function humanReviewPublicationGate(input: {
+  decision: "approved" | "rejected";
+  resultId: string;
+  latestResultId: string | null;
+}): { allow: true; writeProfile: boolean } | { allow: false; error: "stale_submission" } {
+  const latest = isLatestSlotSubmission(input);
+  if (input.decision === "approved" && !latest) {
+    return { allow: false, error: "stale_submission" };
+  }
+  return { allow: true, writeProfile: latest };
+}
+
+export function contentHashesMatch(expected: string, actual: string | null): boolean {
+  return Boolean(expected) && Boolean(actual) && actual === expected;
+}
+
+/** Chemin scellé publié : octets contrôlés, non réinscriptible par le titulaire. */
+export function sealedPublicationPath(
+  userId: string,
+  photoSlot: 1 | 2,
+  resultId: string,
+  sha256: string,
+): string {
+  const compactId = resultId.trim().toLowerCase().replace(/-/g, "");
+  const digest = sha256.trim().toLowerCase().slice(0, 16);
+  return `${userId.trim()}/seal_s${photoSlot}_${compactId}_${digest}`;
+}
+
+export function isSealedPublicationPath(
+  userId: string,
+  photoSlot: 1 | 2,
+  resultId: string,
+  sha256: string,
+  storagePath: string,
+): boolean {
+  return storagePath === sealedPublicationPath(userId, photoSlot, resultId, sha256);
+}
+
 export function objectPathFromStoredUrl(stored: string | null | undefined): string | null {
   if (typeof stored !== "string") return null;
   const bare = stored.trim().split("#")[0]?.split("?")[0] ?? "";

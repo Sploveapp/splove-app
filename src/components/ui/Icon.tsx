@@ -533,5 +533,21 @@ export function IconChatBubble(props: Omit<IconProps, "children" | "viewBox">) {
   );
 }
 
+/** Horloge — attente / vérification en cours */
+export function IconClock(props: Omit<IconProps, "children" | "viewBox">) {
+  return (
+    <Icon {...props} size={props.size ?? 14} viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth={ICON_STROKE_WIDTH} />
+      <path
+        d="M12 8v4.25L14.75 14"
+        stroke="currentColor"
+        strokeWidth={ICON_STROKE_WIDTH}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Icon>
+  );
+}
+
 /** Alias historique */
 export const IconProfileAvatarPlaceholder = IconAvatarPlaceholder;
