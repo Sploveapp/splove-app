@@ -91,13 +91,19 @@ describe("stabilityLocks — OAuth routing", () => {
 });
 
 describe("stabilityLocks — photos profil", () => {
-  it("onboarding et EditProfile utilisent uploadProfilePhoto", () => {
+  it("onboarding et EditProfile utilisent le pipeline uploadProfilePhoto via leurs galeries", () => {
     const onboarding = readSrc("pages/Onboarding.tsx");
     const editProfile = readSrc("pages/EditProfile.tsx");
-    expect(onboarding).toContain('from "../lib/profilePhotoUpload"');
-    expect(onboarding).toContain("uploadProfilePhoto");
-    expect(editProfile).toContain('from "../lib/profilePhotoUpload"');
-    expect(editProfile).toContain("uploadProfilePhoto");
+    const onboardingGallery = readSrc("components/onboarding/OnboardingPhotoGalleryStep.tsx");
+    const editGallery = readSrc("components/profile/EditProfilePhotoGallery.tsx");
+
+    expect(onboarding).toContain("<OnboardingPhotoGalleryStep");
+    expect(editProfile).toContain("<EditProfilePhotoGallery");
+
+    for (const gallery of [onboardingGallery, editGallery]) {
+      expect(gallery).toContain('from "../../lib/profilePhotoUpload"');
+      expect(gallery).toContain("await uploadProfilePhoto(");
+    }
   });
 
   it("pipeline upload convertit en JPEG via profilePhotoNormalize", () => {

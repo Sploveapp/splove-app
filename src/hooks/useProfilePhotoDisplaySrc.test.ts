@@ -92,13 +92,22 @@ describe("resolveProfilePhotoStoredRefDisplayUrls", () => {
     expect(getProfilePhotoSignedUrl).not.toHaveBeenCalled();
   });
 
-  it("échec signing : fallback HTTPS direct si la ref BDD est déjà une URL publique", async () => {
+  it("échec signing : refuse le fallback public du bucket privé", async () => {
     getProfilePhotoSignedUrl.mockResolvedValue(null);
 
     const urls = await resolveProfilePhotoStoredRefDisplayUrls(STORAGE_PUBLIC_REF);
 
     expect(getProfilePhotoSignedUrl).toHaveBeenCalledTimes(2);
-    expect(urls).toEqual([STORAGE_PUBLIC_REF]);
+    expect(urls).toEqual([]);
+  });
+
+  it("échec signing : refuse une ancienne URL signée", async () => {
+    getProfilePhotoSignedUrl.mockResolvedValue(null);
+
+    const urls = await resolveProfilePhotoStoredRefDisplayUrls(SIGNED_DISPLAY_URL);
+
+    expect(getProfilePhotoSignedUrl).toHaveBeenCalled();
+    expect(urls).toEqual([]);
   });
 
   it("échec signing sans URL HTTPS : tableau vide (placeholder SPLove autorisé)", async () => {

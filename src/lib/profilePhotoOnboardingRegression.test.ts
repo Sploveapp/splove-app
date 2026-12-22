@@ -245,7 +245,7 @@ describe("profilePhotoOnboardingRegression — nouveau compte → upload → sav
     });
   });
 
-  it("sans signed URL ni sync : fallback HTTPS direct depuis la ref BDD (régression Jacob)", async () => {
+  it("sans signed URL ni sync : refuse le fallback public du bucket privé", async () => {
     getProfilePhotoSignedUrl.mockResolvedValue(null);
     buildSyncProfilePhotoDisplayCandidates.mockReturnValue([]);
 
@@ -260,7 +260,7 @@ describe("profilePhotoOnboardingRegression — nouveau compte → upload → sav
     const displayUrls = await resolveProfilePhotoStoredRefDisplayUrls(
       pickCanonicalPhotoStoredRef(row)!,
     );
-    expect(displayUrls).toEqual([PORTRAIT_PUBLIC]);
+    expect(displayUrls).toEqual([]);
 
     expect(hasProfilePhotosModerationValidated(row)).toBe(true);
     expect(profileRowHasCanonicalPhotos(row)).toBe(true);

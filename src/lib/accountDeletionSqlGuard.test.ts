@@ -79,9 +79,14 @@ describe("P0 subscriptions SET NULL", () => {
 });
 
 describe("158 complete pack is outside P0", () => {
-  it("detects profile_boosts user_id or profile_id", () => {
-    expect(MIGRATION_158).toMatch(/column_name = 'user_id'/);
-    expect(MIGRATION_158).toMatch(/column_name = 'profile_id'/);
+  it("keeps profile_boosts cascade and the orphan guard", () => {
+    const migration002 = readFileSync(
+      "supabase/migrations/002_splove_plus.sql",
+      "utf8",
+    );
+    expect(migration002).toMatch(
+      /CREATE TABLE IF NOT EXISTS public\.profile_boosts\s*\([^;]*profile_id\s+UUID NOT NULL REFERENCES public\.profiles\(id\) ON DELETE CASCADE/i,
+    );
     expect(MIGRATION_158).toMatch(/profiles_orphans_skip_fk/);
   });
 

@@ -34,52 +34,72 @@ describe("PROFILE_PHOTO_FIX — HTTPS direct preview", () => {
     ).toEqual({ url: HTTPS_PORTRAIT, field: "portrait_url" });
   });
 
-  it("si facePhotoUrl est HTTPS, resolveProfilePhotoDisplayUrl ne produit pas no_candidates", async () => {
-    const logs: unknown[][] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
-      logs.push(args);
-    });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const SIGNED_PORTRAIT =
+    HTTPS_PORTRAIT.replace("/object/public/", "/object/sign/") + "?token=test";
 
-    // createSignedUrl may fail in unit test — URL HTTPS must still be returned.
+  it("retourne une URL signée lorsque la signature réussit", async () => {
+    const sign = vi.fn().mockResolvedValue({
+      data: { signedUrl: SIGNED_PORTRAIT },
+      error: null,
+    });
+
+    vi.spyOn(client.storage, "from").mockImplementation(
+      () => ({
+        createSignedUrl: sign,
+        getPublicUrl: vi.fn().mockReturnValue({
+          data: { publicUrl: HTTPS_PORTRAIT },
+        }),
+      } as unknown as ReturnType<typeof client.storage.from>),
+    );
+
     const url = await resolveProfilePhotoDisplayUrl(client, HTTPS_PORTRAIT, {
       userId: "user-1",
       slot: "portrait",
     });
 
-    expect(url).toBeTruthy();
-    expect(isHttpOrHttpsPhotoUrl(url)).toBe(true);
-    // facePreviewSrc equivalent: the returned URL is the HTTPS face photo (or signed).
-    expect(url === HTTPS_PORTRAIT || (url?.includes("profile-photos") ?? false)).toBe(true);
-
-    const failed = logs.some(
-      (row) =>
-        typeof row[0] === "string" &&
-        row[0].includes("[SPLovePhoto]") &&
-        String(row[0]).includes("ÉCHEC"),
-    );
-    expect(failed).toBe(false);
-
-    const noCandidates = logs.some(
-      (row) =>
-        row.some(
-          (arg) =>
-            typeof arg === "object" &&
-            arg !== null &&
-            "error" in arg &&
-            (arg as { error?: string }).error === "no_candidates",
-        ),
-    );
-    expect(noCandidates).toBe(false);
-
-    const directUsed = logs.some((row) => row[0] === "[PROFILE_PHOTO_FIX] direct_url_used");
-    expect(directUsed).toBe(true);
-
-    spy.mockRestore();
-    warnSpy.mockRestore();
+    expect(sign).toHaveBeenCalledWith("u1/portrait_1.jpg", expect.any(Number));
+    expect(url).toBe(SIGNED_PORTRAIT);
   });
 
-  it("resolveProfilePhotoUiSrc conserve une URL HTTPS stockée si le hook échoue", () => {
-    expect(resolveProfilePhotoUiSrc(HTTPS_PORTRAIT, null)).toBe(HTTPS_PORTRAIT);
+  it("ne retourne aucune URL publique si la signature échoue", async () => {
+    const sign = vi.fn().mockResolvedValue({
+      data: null,
+      error: { message: "Access denied" },
+    });
+
+    vi.spyOn(client.storage, "from").mockImplementation(
+      () => ({
+        createSignedUrl: sign,
+        getPublicUrl: vi.fn().mockReturnValue({
+          data: { publicUrl: HTTPS_PORTRAIT },
+        }),
+      } as unknown as ReturnType<typeof client.storage.from>),
+    );
+
+    const url = await resolveProfilePhotoDisplayUrl(client, HTTPS_PORTRAIT, {
+      userId: "user-1",
+      slot: "portrait",
+    });
+
+    expect(sign).toHaveBeenCalled();
+    expect(url).toBeNull();
+  });
+
+  it("affiche une URL signée résolue", () => {
+    expect(resolveProfilePhotoUiSrc(HTTPS_PORTRAIT, SIGNED_PORTRAIT)).toBe(SIGNED_PORTRAIT);
+  });
+
+  it("refuse le fallback public du bucket privé", () => {
+    expect(resolveProfilePhotoUiSrc(HTTPS_PORTRAIT, null)).toBeNull();
+    expect(resolveProfilePhotoUiSrc(HTTPS_PORTRAIT, HTTPS_PORTRAIT)).toBeNull();
+  });
+
+  it("ne réutilise pas une ancienne signature stockée", () => {
+    expect(resolveProfilePhotoUiSrc(SIGNED_PORTRAIT, null)).toBeNull();
+  });
+
+  it("conserve les avatars externes HTTPS", () => {
+    const avatar = "https://lh3.googleusercontent.com/a/avatar.jpg";
+    expect(resolveProfilePhotoUiSrc(avatar, null)).toBe(avatar);
   });
 });

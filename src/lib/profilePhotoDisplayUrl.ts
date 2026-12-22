@@ -187,7 +187,7 @@ export function buildSyncProfilePhotoDisplaySrc(
   return buildSyncProfilePhotoDisplayCandidates(storedRef)[0] ?? null;
 }
 
-/** URL finale UI : résolution hook async — conserver une URL HTTP(S) valide déjà connue. */
+/** URL finale UI : privilégier la résolution sécurisée, sans fallback public du bucket privé. */
 export function resolveProfilePhotoUiSrc(
   storedRef: string | null | undefined,
   resolvedSrc: string | null | undefined,
@@ -195,8 +195,7 @@ export function resolveProfilePhotoUiSrc(
   const fromHook = typeof resolvedSrc === "string" ? resolvedSrc.trim() : "";
   if (fromHook && !isProfilePhotosPublicStorageUrl(fromHook)) return fromHook;
   const direct = typeof storedRef === "string" ? storedRef.trim() : "";
-  if (isHttpOrHttpsPhotoUrl(direct)) {
-    if (fromHook && isProfilePhotosPublicStorageUrl(fromHook)) return fromHook;
+  if (isHttpOrHttpsPhotoUrl(direct) && shouldPassThroughProfilePhotoDisplayUrl(direct)) {
     return direct;
   }
   return null;

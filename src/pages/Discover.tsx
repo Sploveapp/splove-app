@@ -64,13 +64,13 @@ import { buildDiscoverLocationLines, formatViewerRadiusLabel } from "../utils/ge
 import { formatCityDisplay } from "../lib/formatCityDisplay";
 import { hasSharedPlace } from "../lib/sharedPlaceTeaser";
 import { usePremium } from "../hooks/usePremium";
+import { useUserMainPhotoDisplay } from "../hooks/useUserMainPhotoDisplay";
 import { useSplovePlus } from "../hooks/useSplovePlus";
 import { useTranslation } from "../i18n/useTranslation";
 import { useMoveProfilePhotosFromRefs, buildMovePrimaryPhotoRefs, useMoveProfileGalleryPhotos } from "../hooks/useMoveProfilePhotosFromRefs";
 import { prefetchMoveProfilePhotos } from "../lib/moveProfilePhotoCache";
 import {
   buildPortraitFirstProfilePhotoRefCandidates,
-  directMainPhotoUrlFromProfile,
   logProfilePhotoUiDecision,
   pickPortraitFirstProfilePhotoStoredRef,
   type ProfilePhotoUrlFields,
@@ -1862,6 +1862,10 @@ export default function Discover() {
   const coupFrancEnabled = isCoupFrancEnabled();
   const [coupFrancTarget, setCoupFrancTarget] = useState<ProfileWithAffinity | null>(null);
   const [coupFrancComposerOpen, setCoupFrancComposerOpen] = useState(false);
+  const coupFrancPhoto = useUserMainPhotoDisplay(
+    coupFrancComposerOpen ? coupFrancTarget : null,
+    { context: "coup_franc_composer" },
+  );
   const [coupFrancNoCreditsOpen, setCoupFrancNoCreditsOpen] = useState(false);
   const [coupFrancAccessMap, setCoupFrancAccessMap] = useState<Map<string, CoupFrancAccess>>(new Map());
   const [coupFrancAccessPending, setCoupFrancAccessPending] = useState<Set<string>>(() => new Set());
@@ -5155,9 +5159,7 @@ export default function Discover() {
         open={coupFrancComposerOpen && coupFrancTarget != null}
         remainingCredits={coupFrancRemainingCredits}
         recipientFirstName={coupFrancTarget?.first_name?.trim() || null}
-        recipientPhotoUrl={
-          coupFrancTarget ? directMainPhotoUrlFromProfile(coupFrancTarget) : null
-        }
+        recipientPhotoUrl={coupFrancPhoto.imgSrc}
         title={t("coup_franc.modal_title")}
         description={t("coup_franc.modal_description")}
         placeholder={t("coup_franc.placeholder")}

@@ -30,6 +30,7 @@ vi.mock("@capacitor/browser", () => ({
 
 vi.mock("@capacitor/core", () => ({
   Capacitor: { getPlatform: () => "ios", isNativePlatform: () => true },
+  registerPlugin: vi.fn(() => ({})),
 }));
 
 vi.mock("./completeNativeOAuthReturn", () => ({

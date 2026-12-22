@@ -1,4 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../lib/supabase", () => ({
+  supabase: {
+    rpc: vi.fn(async () => ({
+      data: null,
+      error: { message: "mock_purchase_unavailable" },
+    })),
+    auth: {
+      getUser: vi.fn(async () => ({
+        data: { user: null },
+        error: null,
+      })),
+    },
+  },
+}));
 import {
   PUBLIC_BETA_FREE_MODE,
   isPublicBetaFreeMode,
