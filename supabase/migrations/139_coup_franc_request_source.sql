@@ -2,19 +2,14 @@
 
 ALTER TABLE public.second_chance_requests
   ADD COLUMN IF NOT EXISTS request_source text NOT NULL DEFAULT 'second_chance_pass';
-
 ALTER TABLE public.second_chance_requests
   DROP CONSTRAINT IF EXISTS second_chance_requests_request_source_check;
-
 ALTER TABLE public.second_chance_requests
   ADD CONSTRAINT second_chance_requests_request_source_check
   CHECK (request_source IN ('coup_franc', 'second_chance_pass'));
-
 COMMENT ON COLUMN public.second_chance_requests.request_source IS
   'Origine : coup_franc (carte Discover) ou second_chance_pass (après pass).';
-
-DROP VIEW IF EXISTS public.coup_franc_messages;
-CREATE VIEW public.coup_franc_messages AS
+CREATE OR REPLACE VIEW public.coup_franc_messages AS
 SELECT
   id,
   sender_id,
@@ -29,10 +24,8 @@ SELECT
   result_conversation_id
 FROM public.second_chance_requests
 WHERE request_source = 'coup_franc';
-
 COMMENT ON VIEW public.coup_franc_messages IS
   'Messages Coup franc — request_source = coup_franc uniquement.';
-
 -- send_coup_franc : marquer explicitement la source
 CREATE OR REPLACE FUNCTION public.send_coup_franc(p_recipient_id uuid, p_message text)
 RETURNS jsonb
@@ -176,7 +169,6 @@ EXCEPTION
     RAISE;
 END;
 $$;
-
 -- Seconde chance post-pass : source distincte
 CREATE OR REPLACE FUNCTION public.create_second_chance_request(p_recipient_id uuid, p_message text)
 RETURNS jsonb
@@ -267,9 +259,7 @@ EXCEPTION
     RETURN jsonb_build_object('ok', false, 'error', 'already_exists');
 END;
 $$;
-
 REVOKE ALL ON FUNCTION public.send_coup_franc(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.send_coup_franc(uuid, text) TO authenticated;
-
 COMMENT ON FUNCTION public.send_coup_franc(uuid, text) IS
-  'Coup franc Discover : INSERT request_source=coup_franc puis débit crédit (transaction atomique).';
+  'Coup franc Discover : INSERT request_source=coup_franc puis débit crédit (transaction atomique).'

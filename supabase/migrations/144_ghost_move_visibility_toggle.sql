@@ -3,48 +3,19 @@
 
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS ghost_move_visible boolean NOT NULL DEFAULT true;
-
 COMMENT ON COLUMN public.profiles.ghost_move_visible IS
   'Move discoverability while ghost_mode is active: true = visible to others, false = discret (hidden from others'' feeds). Ignored when ghost_mode is inactive.';
-
 -- Préserver le comportement actuel pour les utilisateurs déjà en mode discret actif.
--- Local (092) : expires_at ; prod : ends_at + status.
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'feature_activations' AND column_name = 'ends_at'
-  ) THEN
-    EXECUTE $u$
-      UPDATE public.profiles p
-      SET ghost_move_visible = false
-      WHERE EXISTS (
-        SELECT 1
-        FROM public.feature_activations fa
-        WHERE fa.user_id = p.id
-          AND fa.feature_type = 'ghost_mode'
-          AND fa.ends_at > now()
-          AND COALESCE(fa.status, 'active') = 'active'
-      )
-    $u$;
-  ELSIF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'feature_activations' AND column_name = 'expires_at'
-  ) THEN
-    EXECUTE $u$
-      UPDATE public.profiles p
-      SET ghost_move_visible = false
-      WHERE EXISTS (
-        SELECT 1
-        FROM public.feature_activations fa
-        WHERE fa.user_id = p.id
-          AND fa.feature_type = 'ghost_mode'
-          AND fa.expires_at > now()
-      )
-    $u$;
-  END IF;
-END $$;
-
+UPDATE public.profiles p
+SET ghost_move_visible = false
+WHERE EXISTS (
+  SELECT 1
+  FROM public.feature_activations fa
+  WHERE fa.user_id = p.id
+    AND fa.feature_type = 'ghost_mode'
+    AND fa.ends_at > now()
+    AND COALESCE(fa.status, 'active') = 'active'
+);
 -- Rafraîchir feed_profiles pour exposer ghost_move_visible (SELECT p.* fige les colonnes).
 CREATE OR REPLACE VIEW public.feed_profiles
 WITH (security_invoker = true) AS
@@ -52,9 +23,7 @@ SELECT p.*
 FROM public.profiles p
 WHERE EXISTS (SELECT 1 FROM auth.users u WHERE u.id = p.id)
   AND COALESCE(p.photo1_status, 'pending') = 'approved';
-
 GRANT SELECT ON public.feed_profiles TO authenticated;
-
 -- ---------------------------------------------------------------------------
 -- RPC — basculer Visible / Discret (persistant sur profiles)
 -- ---------------------------------------------------------------------------
@@ -86,14 +55,11 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'ghost_move_visible', v_visible);
 END;
 $$;
-
 COMMENT ON FUNCTION public.splove_set_ghost_move_visible(boolean) IS
   'Mode discret Move : persiste ghost_move_visible sur le profil du viewer (true=Visible, false=Discret).';
-
 REVOKE ALL ON FUNCTION public.splove_set_ghost_move_visible(boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.splove_set_ghost_move_visible(boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.splove_set_ghost_move_visible(boolean) TO service_role;
-
 -- ---------------------------------------------------------------------------
 -- RPC — activer ghost_mode : défaut Discret (invisible aux autres)
 -- ---------------------------------------------------------------------------
@@ -157,10 +123,8 @@ BEGIN
   );
 END;
 $$;
-
 COMMENT ON FUNCTION public.splove_set_ghost_mode(boolean, int) IS
   'Mode discret bêta : feature_activations ghost_mode ; activation défaut Discret (ghost_move_visible=false).';
-
 -- ---------------------------------------------------------------------------
 -- Feed Discover — exclure candidat seulement si ghost actif ET Discret
 -- ---------------------------------------------------------------------------
@@ -233,9 +197,7 @@ BEGIN
   LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 12), 50));
 END;
 $$;
-
 COMMENT ON FUNCTION public.get_discover_feed_alive(integer) IS
   'Feed Discover : exclut candidat si ghost_mode actif ET ghost_move_visible=false ; le viewer garde toujours son feed.';
-
 REVOKE ALL ON FUNCTION public.get_discover_feed_alive(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.get_discover_feed_alive(integer) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_discover_feed_alive(integer) TO authenticated

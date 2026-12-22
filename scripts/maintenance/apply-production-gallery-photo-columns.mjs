@@ -4,7 +4,7 @@
  * Aucune écriture distante — lecture seule côté CLI.
  *
  * Cible : qkcmtnhkfhxnfsbybugf (Splove)
- * Usage : node scripts/apply-production-gallery-photo-columns.mjs
+ * Usage : node scripts/maintenance/apply-production-gallery-photo-columns.mjs
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const PRODUCTION_REF = "qkcmtnhkfhxnfsbybugf";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, "..");
+const ROOT = path.resolve(__dirname, "../..");
 
 const MIGRATION_FILE = path.join(
   ROOT,

@@ -17,7 +17,7 @@ if [[ -o xtrace ]]; then
 fi
 
 PROJECT_REF="qkcmtnhkfhxnfsbybugf"
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 DEST="${HOME}/Desktop/SPLOVE-BACKUPS/2026-10-16-apres-154"
 
 cleanup() {
