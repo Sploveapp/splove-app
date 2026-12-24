@@ -59,12 +59,11 @@ import {
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
 } from "../../constants/appBottomNavLayout";
 import {
-  activateDiscoverUndoCredit,
   getDiscoverUndoCreditCount,
   DISCOVER_UNDO_CREDIT_EVENT,
 } from "../../lib/discoverUndoCredits";
 import type { SploveCreditType, SploveTimedFeatureType } from "../../types/sploveCommerce.types";
-import { activateFeature, setGhostMode } from "../../services/sploveCommerce.service";
+import { setGhostMode } from "../../services/sploveCommerce.service";
 import { userHasFeature } from "../../services/features.service";
 import { FeatureKey } from "../../types/features.types";
 import {
@@ -1082,7 +1081,6 @@ export default function SplovePlusScreen() {
       return;
     }
 
-    let serverOk = false;
     try {
       const qty = creditsQty[creditType] ?? 0;
       if (
@@ -1171,23 +1169,16 @@ export default function SplovePlusScreen() {
           return;
         }
       }
-      const source: "credit" | "beta" = qty >= 1 ? "credit" : "beta";
-      const res = await activateFeature(userId, creditType, feature.durationMinutesUi, source);
-      serverOk = res.ok === true;
+      setToastMessage(isFr
+        ? "Cette activation est indisponible pour le moment."
+        : "This activation is currently unavailable.");
     } catch (err) {
-      console.warn("[SplovePlusScreen] activateFeature failed", err);
+      console.warn("[SplovePlusScreen] activation failed", err);
+      setToastMessage(isFr
+        ? "Activation indisponible pour le moment."
+        : "Activation is currently unavailable.");
     }
 
-    if (serverOk) {
-      await refreshWallet(userId).catch((err) => {
-        console.warn("[SplovePlusScreen] refreshWallet soft-fail", err);
-      });
-      if (feature.key === "undo_swipe_return" && discoverUndoUserId) {
-        activateDiscoverUndoCredit(discoverUndoUserId);
-      }
-      await waitMinLatency(startedAt);
-      setToastMessage(buildActivationToast(feature));
-    }
 
     setActivating(false);
     closeActivateConfirm();
