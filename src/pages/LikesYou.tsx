@@ -27,6 +27,12 @@ import {
 import type { LikeReceived, ProfileInLikesYou } from "../types/premium.types";
 import { formatHeightCmForDisplay } from "../lib/profileHeightCm";
 import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../lib/photoTraceLog";
+import {
+  isPlaySentFromQuery,
+  playUnlockPaywallRoute,
+} from "../lib/playSentNotificationOpen";
+import { resolveSplovePlayAccess } from "../lib/splovePlayAccess";
+import { isPremiumSplovePlay, resolveSplovePlayType } from "../lib/splovePlay";
 
 type LikesPreviewProfile = ProfileInLikesYou & {
   birth_date?: string | null;
@@ -186,11 +192,30 @@ export default function LikesYou() {
     if (!likerId || !currentUserId || loading) return;
     const like = likesForRender.find((item) => item.liker_id === likerId);
     if (!like) return;
-    void handleViewProfile(like);
-    const next = new URLSearchParams(searchParams);
-    next.delete("liker");
-    setSearchParams(next, { replace: true });
-  }, [searchParams, currentUserId, loading, likesForRender, setSearchParams]);
+    const fromPlaySent = isPlaySentFromQuery(searchParams.toString());
+    let cancelled = false;
+    void (async () => {
+      if (fromPlaySent) {
+        const access = await resolveSplovePlayAccess(currentUserId);
+        if (cancelled) return;
+        const play = resolveSplovePlayType(like.play_type);
+        if (isPremiumSplovePlay(play) && !access.canReadReceivedPlays) {
+          const name = like.profile?.first_name?.trim() || "";
+          navigate(playUnlockPaywallRoute(likerId, name), { replace: true });
+          return;
+        }
+      }
+      if (cancelled) return;
+      void handleViewProfile(like);
+      const next = new URLSearchParams(searchParams);
+      next.delete("liker");
+      next.delete("fromPlaySent");
+      setSearchParams(next, { replace: true });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, currentUserId, loading, likesForRender, setSearchParams, navigate]);
 
   return (
     <div

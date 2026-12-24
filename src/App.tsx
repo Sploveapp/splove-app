@@ -1,5 +1,6 @@
 import { HashRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
+import { LegalNoticeProvider } from "./contexts/LegalNoticeContext";
 import { AppLayout } from "./components/AppLayout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import Auth from "./pages/Auth";
@@ -22,6 +23,7 @@ import AuthCallback from "./pages/AuthCallback";
 import SecondChancesInbox from "./pages/SecondChancesInbox";
 import SecondChanceDecision from "./pages/SecondChanceDecision";
 import Analytics from "./pages/Analytics";
+import PhotoModerationAdmin from "./pages/PhotoModerationAdmin";
 import InviteFriendScreen from "./screens/InviteFriendScreen";
 import Notifications from "./pages/Notifications";
 import LegalCGU from "./pages/LegalCGU.tsx";
@@ -38,6 +40,7 @@ import OAuthGoogleStart from "./pages/OAuthGoogleStart";
 import { OAUTH_GOOGLE_START_PATH } from "./lib/oauthGoogleStartUrl";
 import { PushNotificationsBridge } from "./components/PushNotificationsBridge";
 import { NativeShellVisibilityBridge } from "./components/NativeShellVisibilityBridge";
+import { LegalNoticeGate } from "./components/legal/LegalNoticeGate";
 import { SplashScreen } from "./components/SplashScreen";
 
 function AppRouteRedirectFallback() {
@@ -113,8 +116,10 @@ function App() {
   return (
     <HashRouter>
       <AuthProvider>
+        <LegalNoticeProvider>
         <NativeShellVisibilityBridge />
         <PushNotificationsBridge />
+        <LegalNoticeGate />
         <BootSplashGate>
         <PostOAuthSplashGate>
           <RecoveryRedirect />
@@ -155,6 +160,7 @@ function App() {
                     <Route path="/second-chances" element={<SecondChancesInbox />} />
                     <Route path="/second-chance/:requestId" element={<SecondChanceDecision />} />
                     <Route path="/analytics" element={<Analytics />} />
+                    <Route path="/moderation/photos" element={<PhotoModerationAdmin />} />
                   </Route>
                 </Routes>
               </ProtectedRoute>
@@ -163,6 +169,7 @@ function App() {
         </Routes>
         </PostOAuthSplashGate>
         </BootSplashGate>
+        </LegalNoticeProvider>
       </AuthProvider>
     </HashRouter>
   );

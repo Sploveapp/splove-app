@@ -240,7 +240,7 @@ export function ActivityProposalModal({
               <select
                 value={sharedSports.includes(sport) ? sport : "__other__"}
                 onChange={(e) => setSport(e.target.value)}
-                className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
               >
                 {sharedSports.map((s) => (
                   <option key={s} value={s}>
@@ -254,7 +254,7 @@ export function ActivityProposalModal({
   value={sportOther}
   onChange={(e) => setSportOther(e.target.value)}
   placeholder={t("activity_modal_placeholder_sport_free")}
-  className="w-full rounded-xl border border-app-border bg-white px-3 py-3 text-[15px] text-black outline-none placeholder:text-gray-400 caret-black"
+  className="w-full rounded-xl border border-app-border bg-white px-3 py-3 text-base text-black outline-none placeholder:text-gray-400 caret-black"
   style={{ color: "#000000", WebkitTextFillColor: "#000000" }}
 />
             )}
@@ -263,7 +263,7 @@ export function ActivityProposalModal({
               value={sportOther}
               onChange={(e) => setSportOther(e.target.value)}
               placeholder={t("activity_modal_placeholder_sport_specify")}
-              className="mt-2 w-full rounded-xl border border-app-border bg-white px-3 py-3 text-[15px] text-black outline-none placeholder:text-gray-400 caret-black"
+              className="mt-2 w-full rounded-xl border border-app-border bg-white px-3 py-3 text-base text-black outline-none placeholder:text-gray-400 caret-black"
               style={{ color: "#000000", WebkitTextFillColor: "#000000" }}
             />
             )}
@@ -299,7 +299,7 @@ export function ActivityProposalModal({
               type="datetime-local"
               value={scheduledAtLocal}
               onChange={(e) => setScheduledAtLocal(e.target.value)}
-              className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+              className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
             />
           </div>
 
@@ -312,7 +312,7 @@ export function ActivityProposalModal({
               value={place}
               onChange={(e) => setPlace(e.target.value)}
               placeholder={t("activity_modal_placeholder_place")}
-              className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-[15px] text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+              className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
             />
           </div>
 
@@ -355,7 +355,7 @@ export function ActivityProposalModal({
                 onChange={(e) => setNoteText(e.target.value)}
                 rows={2}
                 placeholder={t("activity_modal_placeholder_phrase")}
-                className="mt-2 w-full resize-none rounded-xl border border-app-border bg-app-card px-3 py-2.5 text-[15px] leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
+                className="mt-2 w-full resize-none rounded-xl border border-app-border bg-app-card px-3 py-2.5 text-base leading-relaxed text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
               />
             )}
           </div>

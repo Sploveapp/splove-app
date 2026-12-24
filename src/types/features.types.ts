@@ -36,8 +36,12 @@ export const FeatureKey = {
   secondChance: "second_chance",
   secondChanceReturn: "second_chance_return",
   undoSwipeReturn: "undo_swipe_return",
-  /** Pack Play — achat unique (monétisation future). */
+  /** Abonnement Play individuel (`splove_play_monthly`) — aussi inclus via SPLove+. */
+  play: "play",
+  /** Ancien catalogue Pack Play (achat unique, non branché). */
   playPack: "play_pack",
+  /** Destination — centre de recherche Move temporaire (SPLove+ ou option). */
+  destination: "destination",
 } as const;
 
 export type FeatureKeyId = (typeof FeatureKey)[keyof typeof FeatureKey];

@@ -8,10 +8,14 @@ export default function Assistance() {
   const navigate = useNavigate();
   const { t, language } = useTranslation();
   const title = "Assistance SPLove";
-  const intro =
-    language === "fr"
-      ? "Pour toute question sur ton compte, l’application ou une rencontre, écris-nous. Nous te répondons par e\u2011mail."
-      : "For any question about your account, the app, or a meetup, write to us. We reply by email.";
+  const isFr = language === "fr";
+  const question = isFr
+    ? "Tu as une question concernant ton compte, le fonctionnement de l’application ou une rencontre\u00A0?"
+    : "Do you have a question about your account, how the app works, or a meetup?";
+  const contactLead = isFr ? "Contacte\u2011nous\u00A0!" : "Contact us!";
+  const contactFollow = isFr
+    ? "Notre équipe te répondra par e\u2011mail."
+    : "Our team will reply by email.";
 
   return (
     <div className="min-h-screen bg-app-bg text-app-text">
@@ -34,7 +38,10 @@ export default function Assistance() {
       <div className="mx-auto w-full max-w-3xl px-4 pb-10 pt-4">
         <div className="rounded-2xl border border-app-border bg-app-card/70 p-4 sm:p-6">
           <h1 className="text-lg font-bold">{title}</h1>
-          <p className="mt-3 text-sm leading-relaxed text-app-text/90">{intro}</p>
+          <p className="mt-3 text-sm leading-relaxed text-app-text/90">{question}</p>
+          <p className="mt-3 text-sm leading-relaxed text-app-text/90">
+            <strong className="font-bold">{contactLead}</strong> {contactFollow}
+          </p>
           <p className="mt-5 text-sm leading-relaxed">
             <a
               href={`mailto:${SUPPORT_EMAIL}`}

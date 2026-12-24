@@ -1,3 +1,5 @@
+import { resolveAppEnv } from "./env";
+
 /**
  * Environnement push (DEV / STAGING / PRODUCTION).
  * Doit correspondre à SPLove_PUSH_ENV côté Edge Function et push_webhook_settings.push_environment.
@@ -14,7 +16,7 @@ export function resolvePushEnvironment(): PushEnvironment {
   if (explicit && STAGING_ALIASES.has(explicit)) return "staging";
   if (explicit === "development" || explicit === "dev" || explicit === "local") return "development";
 
-  const appEnv = (import.meta.env.VITE_APP_ENV ?? "local").trim().toLowerCase();
+  const appEnv = resolveAppEnv().trim().toLowerCase();
   if (PRODUCTION_ALIASES.has(appEnv)) return "production";
   if (STAGING_ALIASES.has(appEnv)) return "staging";
   return "development";

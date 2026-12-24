@@ -193,21 +193,43 @@ export function isAcceptableSelfProfileSignedUrl(url: string | null | undefined)
 
 export type SelfProfileAvatarSourceKind = SelfProfileUrlSourceKind;
 
+function signedProfilePhotoUrlExpiryMs(url: string): number | null {
+  try {
+    const token = new URL(url).searchParams.get("token");
+    if (!token || !token.includes(".")) return null;
+    const payload = JSON.parse(
+      atob(token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")),
+    ) as { exp?: number };
+    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Signed URL profile-photos utilisable : token complet et non expirée. */
+export function isUsableSelfProfileSignedUrl(url: string | null | undefined): boolean {
+  if (!isAcceptableSelfProfileSignedUrl(url)) return false;
+  const expiryMs = signedProfilePhotoUrlExpiryMs(String(url).trim());
+  if (expiryMs == null) return true;
+  return expiryMs > Date.now();
+}
+
 /**
  * Décision d’affichage Mon profil :
  * 1) data/blob iOS si déjà résolu
- * 2) URL publique HTTPS (portrait → main → avatar)
- * 3) URL signée uniquement si token valide/complet
- * Ne jamais préférer une signed URL corrompue à une URL publique BDD.
+ * 2) URL signée profile-photos si token valide, complet et non expirée
+ * 3) avatar HTTPS externe (OAuth) uniquement
+ * Les champs BDD / boot restent des références Storage : jamais d’URL publique
+ * `/object/public/profile-photos/` dans `<img src>` (bucket privé).
  */
 export function resolveSelfProfileAvatarImgSrc(input: {
   iosLayerDisplaySrc?: string | null;
   iosRawDisplaySrc?: string | null;
-  /** Champs BDD / boot — priorité publique. */
+  /** Champs BDD / boot — références, pas des src publiques. */
   portraitUrl?: string | null;
   mainPhotoUrl?: string | null;
   avatarUrl?: string | null;
-  /** Candidat hook (souvent signed) — dernier recours si token valide. */
+  /** Candidat hook déjà signé par getProfilePhotoSignedUrl. */
   hookSrc?: string | null;
   preferDirectHttps?: boolean;
 }): {
@@ -236,66 +258,33 @@ export function resolveSelfProfileAvatarImgSrc(input: {
   }
 
   const fieldCandidates = [input.portraitUrl, input.mainPhotoUrl, input.avatarUrl];
+  const signedCandidates = [input.hookSrc, ...fieldCandidates];
+  for (const candidate of signedCandidates) {
+    const t = typeof candidate === "string" ? candidate.trim() : "";
+    if (!t) continue;
+    if (!isUsableSelfProfileSignedUrl(t)) continue;
+    const audit = auditSelfProfilePhotoUrl(t);
+    return {
+      src: t,
+      sourceKind: "signed_https",
+      hasIosDataUrl,
+      hasDirectHttps: true,
+      fallbackUsed: Boolean(input.hookSrc && t !== String(input.hookSrc).trim()),
+      audit,
+    };
+  }
+
   for (const candidate of fieldCandidates) {
     const t = typeof candidate === "string" ? candidate.trim() : "";
     if (!t.startsWith("http://") && !t.startsWith("https://")) continue;
     const audit = auditSelfProfilePhotoUrl(t);
-    if (audit.sourceKind === "public_https" || audit.sourceKind === "other_https") {
+    if (audit.sourceKind === "other_https") {
       return {
         src: t,
-        sourceKind: audit.sourceKind,
+        sourceKind: "other_https",
         hasIosDataUrl,
         hasDirectHttps: true,
         fallbackUsed: false,
-        audit,
-      };
-    }
-  }
-
-  // Signed valides : champs puis hook.
-  for (const candidate of [...fieldCandidates, input.hookSrc]) {
-    const t = typeof candidate === "string" ? candidate.trim() : "";
-    if (!t) continue;
-    const audit = auditSelfProfilePhotoUrl(t);
-    if (audit.validSignedUrl) {
-      return {
-        src: t,
-        sourceKind: "signed_https",
-        hasIosDataUrl,
-        hasDirectHttps: true,
-        fallbackUsed: Boolean(
-          fieldCandidates.some((c) => {
-            const u = typeof c === "string" ? c.trim() : "";
-            return u.startsWith("http") && auditSelfProfilePhotoUrl(u).sourceKind === "public_https";
-          }),
-        )
-          ? false
-          : Boolean(input.hookSrc && t === String(input.hookSrc).trim()),
-        audit,
-      };
-    }
-  }
-
-  // Signed invalide + publique déjà testée → null (placeholder).
-  const rejectedSigned = [...fieldCandidates, input.hookSrc].find((c) => {
-    const t = typeof c === "string" ? c.trim() : "";
-    return isProfilePhotosSignedStorageUrl(t) && !isAcceptableSelfProfileSignedUrl(t);
-  });
-  if (rejectedSigned) {
-    const publicFallback = pickSelfProfileDirectHttpsSrc(
-      ...fieldCandidates.filter((c) => {
-        const t = typeof c === "string" ? c.trim() : "";
-        return t.includes("/object/public/");
-      }),
-    );
-    if (publicFallback) {
-      const audit = auditSelfProfilePhotoUrl(publicFallback);
-      return {
-        src: publicFallback,
-        sourceKind: audit.sourceKind,
-        hasIosDataUrl,
-        hasDirectHttps: true,
-        fallbackUsed: true,
         audit,
       };
     }

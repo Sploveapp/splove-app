@@ -48,9 +48,15 @@ vi.mock("./env", () => ({
 
 vi.mock("./googleNativeSignIn", () => ({
   isAndroidGoogleNativeEnabled: () => false,
+  isAndroidGoogleNativeSignInPreferred: () => false,
   signInWithGoogleNativeAndroid: vi.fn(async () => ({
     error: new Error("should not run on ios test"),
   })),
+}));
+
+vi.mock("./androidGoogleOAuthDisplay", () => ({
+  hideAndroidGoogleOAuthConnectingOverlay: vi.fn(),
+  showAndroidGoogleOAuthConnectingOverlay: vi.fn(),
 }));
 
 vi.mock("./supabase", () => ({

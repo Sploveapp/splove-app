@@ -25,7 +25,16 @@ describe("releasePostAuthUi", () => {
     forceClearPostOAuthSplash();
     resetOAuthUxOverlayEpochForTests();
     vi.stubGlobal("window", {
-      location: { hash: "#/move" },
+      history: { replaceState: vi.fn() },
+      location: {
+        pathname: "/move",
+        hash: "#/move",
+        search: "",
+        href: "capacitor://localhost/move#/move",
+        origin: "capacitor://localhost",
+        replace: vi.fn(),
+        assign: vi.fn(),
+      },
       requestAnimationFrame: (cb: FrameRequestCallback) => {
         cb(0);
         return 0;
@@ -59,13 +68,14 @@ describe("releasePostAuthUi", () => {
     expect(window.location.hash).toBe("#/move");
   });
 
-  it("ne bloque pas /move quand la session est active", () => {
-    setOauthProcessingLock();
-    beginPostOAuthSplash();
+  it("ne bloque pas /move quand la session est active et les verrous OAuth sont libérés", () => {
+    clearAllOAuthSessionLocks();
+    forceClearPostOAuthSplash();
     expect(
       isOAuthUxOverlayActive({
         hasSession: true,
         pathname: "/move",
+        hash: "#/move",
       }),
     ).toBe(false);
   });

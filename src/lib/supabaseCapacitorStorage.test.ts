@@ -18,61 +18,64 @@ import {
   createCapacitorAuthStorage,
 } from "./supabaseCapacitorStorage";
 
+function createPreferencesStoreMock() {
+  const store = new Map<string, string>();
+  preferencesGet.mockImplementation(async ({ key }: { key: string }) => ({
+    value: store.has(key) ? store.get(key)! : null,
+  }));
+  preferencesSet.mockImplementation(async ({ key, value }: { key: string; value: string }) => {
+    store.set(key, value);
+  });
+  preferencesRemove.mockImplementation(async ({ key }: { key: string }) => {
+    store.delete(key);
+  });
+  return store;
+}
+
 describe("supabaseCapacitorStorage", () => {
   beforeEach(() => {
     clearCapacitorAuthStorageMemoryCache();
     preferencesGet.mockReset();
     preferencesSet.mockReset();
     preferencesRemove.mockReset();
-    preferencesGet.mockResolvedValue({ value: '{"access_token":"x"}' });
-    preferencesSet.mockResolvedValue(undefined);
-    preferencesRemove.mockResolvedValue(undefined);
+    createPreferencesStoreMock();
   });
 
-  it("lit Preferences une seule fois pour des getItem répétés sur la même clé", async () => {
+  it("lit Preferences à chaque getItem (pas de cache mémoire)", async () => {
     const storage = createCapacitorAuthStorage();
 
-    await storage.getItem("splove-auth");
+    await storage.setItem("splove-auth", '{"access_token":"x"}');
     await storage.getItem("splove-auth");
     await storage.getItem("splove-auth");
 
-    expect(preferencesGet).toHaveBeenCalledTimes(1);
+    expect(preferencesGet).toHaveBeenCalledTimes(2);
     expect(preferencesGet).toHaveBeenCalledWith({ key: "splove-auth" });
   });
 
-  it("dédoublonne les lectures concurrentes sur la même clé", async () => {
+  it("setItem puis getItem retourne la valeur persistée via Preferences", async () => {
     const storage = createCapacitorAuthStorage();
-    let resolveGet: (value: { value: string }) => void = () => undefined;
-    preferencesGet.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveGet = resolve;
-        }),
-    );
-
-    const first = storage.getItem("splove-auth");
-    const second = storage.getItem("splove-auth");
-    resolveGet({ value: "cached-value" });
-
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      "cached-value",
-      "cached-value",
-    ]);
-    expect(preferencesGet).toHaveBeenCalledTimes(1);
-  });
-
-  it("met à jour le cache mémoire après setItem et removeItem sans relire Preferences", async () => {
-    const storage = createCapacitorAuthStorage();
-
-    await storage.getItem("splove-auth");
-    expect(preferencesGet).toHaveBeenCalledTimes(1);
 
     await storage.setItem("splove-auth", "next");
     await expect(storage.getItem("splove-auth")).resolves.toBe("next");
-    expect(preferencesGet).toHaveBeenCalledTimes(1);
+    expect(preferencesSet).toHaveBeenCalledWith({ key: "splove-auth", value: "next" });
+  });
 
+  it("removeItem efface la session puis getItem retourne null", async () => {
+    const storage = createCapacitorAuthStorage();
+
+    await storage.setItem("splove-auth", "session");
     await storage.removeItem("splove-auth");
     await expect(storage.getItem("splove-auth")).resolves.toBeNull();
-    expect(preferencesGet).toHaveBeenCalledTimes(1);
+    expect(preferencesRemove).toHaveBeenCalledWith({ key: "splove-auth" });
+  });
+
+  it("lectures concurrentes résolvent sans timeout (appels Preferences indépendants)", async () => {
+    const storage = createCapacitorAuthStorage();
+    await storage.setItem("splove-auth", "cached-value");
+
+    await expect(
+      Promise.all([storage.getItem("splove-auth"), storage.getItem("splove-auth")]),
+    ).resolves.toEqual(["cached-value", "cached-value"]);
+    expect(preferencesGet).toHaveBeenCalledTimes(2);
   });
 });

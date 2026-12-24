@@ -4,7 +4,11 @@ import Capacitor
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        if let url = launchOptions?[.url] as? URL {
+            NSLog("[IOS_DEEPLINK] cold_start launchOptions.url=%@", url.absoluteString)
+        } else {
+            NSLog("[IOS_DEEPLINK] cold_start launchOptions.url=(none)")
+        }
         return true
     }
 
@@ -39,18 +43,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        NSLog("NATIVE_OPEN_URL_RECEIVED AppDelegate")
-        NSLog("NATIVE_OPEN_URL_VALUE AppDelegate = %@", url.absoluteString)
+        let source = options[.sourceApplication] as? String ?? "(unknown)"
+        NSLog("[IOS_DEEPLINK] application_open url=%@", url.absoluteString)
+        NSLog("[IOS_DEEPLINK] application_open scheme=%@ host=%@ path=%@", url.scheme ?? "(none)", url.host ?? "(none)", url.path)
+        NSLog("[IOS_DEEPLINK] application_open sourceApplication=%@", source)
         let handled = ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+        NSLog("[IOS_DEEPLINK] application_open capacitorHandled=%@", handled ? "YES" : "NO")
         return handled
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        NSLog("NATIVE_CONTINUE_USER_ACTIVITY AppDelegate")
+        NSLog("[IOS_DEEPLINK] continue_user_activity activityType=%@", userActivity.activityType)
         if let url = userActivity.webpageURL {
-            NSLog("NATIVE_OPEN_URL_VALUE universal AppDelegate = %@", url.absoluteString)
+            NSLog("[IOS_DEEPLINK] continue_user_activity webpageURL=%@", url.absoluteString)
         }
-        return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
+        let handled = ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
+        NSLog("[IOS_DEEPLINK] continue_user_activity capacitorHandled=%@", handled ? "YES" : "NO")
+        return handled
     }
 
 }

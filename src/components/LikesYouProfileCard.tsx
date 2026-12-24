@@ -30,6 +30,7 @@ import { formatCityDisplay } from "../lib/formatCityDisplay";
 import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../lib/photoTraceLog";
 import { formatReceivedPlayPresentation } from "../lib/splovePlay";
 import { ReceivedPlayIntentCard } from "./ReceivedPlayIntentCard";
+import { useSplovePlayAccess } from "../hooks/useSplovePlayAccess";
 
 function getSports(like: LikeReceived): string[] {
   const list = like.profile?.profile_sports ?? [];
@@ -62,6 +63,7 @@ export function LikesYouProfileCard({
 }: Props) {
   console.error("[TRACE EXECUTED] LikesYouProfileCard");
   const { t } = useTranslation();
+  const playAccess = useSplovePlayAccess();
   const profile = like.profile;
   if (!profile) return null;
   const profileWithOptional = profile as {
@@ -129,7 +131,9 @@ export function LikesYouProfileCard({
   const photoAlt = profile.first_name?.trim()
     ? t("likes.photo_alt", { name: profile.first_name.trim() })
     : t("likes.profile_photo_alt");
-  const receivedPlay = formatReceivedPlayPresentation(t, like.play_type, displayName);
+  const receivedPlay = playAccess.canReadReceivedPlays
+    ? formatReceivedPlayPresentation(t, like.play_type, displayName)
+    : null;
 
   useEffect(() => {
     logPhotoComponent("LikesYouProfileCard.tsx");

@@ -1,0 +1,71 @@
+-- Tests manuels — migration 150 uniquement
+-- (7 vues Advisor + auth.users). Hors périmètre : feed_profiles*,
+-- coup_franc_messages, my_meetups — ne pas exiger de changement.
+--
+-- APRÈS application. SQL Editor : rôle authenticated / anon, pas service_role,
+-- sauf section 5.
+
+-- 1) auth.users inaccessible
+-- SET ROLE authenticated;
+-- SELECT id, email FROM auth.users LIMIT 5;
+-- Attendu : permission denied
+--
+-- SET ROLE anon;
+-- SELECT id, email FROM auth.users LIMIT 5;
+-- Attendu : permission denied
+
+-- 2) Les 7 vues Advisor — plus d’API client
+-- SET ROLE authenticated;
+-- SELECT * FROM public.profiles_with_email LIMIT 5;
+-- SELECT * FROM public.ab_test_engagement LIMIT 5;
+-- SELECT * FROM public.ab_test_onboarding LIMIT 5;
+-- SELECT * FROM public.ab_test_winner LIMIT 5;
+-- SELECT * FROM public.real_users LIMIT 5;
+-- SELECT * FROM public.test_users LIMIT 5;
+-- SELECT * FROM public.user_feature_access LIMIT 5;
+-- Attendu : permission denied (ou vue absente = skip, NOTICE 150 skip missing)
+
+-- SET ROLE anon;
+-- (mêmes SELECT) — Attendu : permission denied
+
+-- 3) Entitlements / achats — ne doivent PAS passer par ces vues
+-- SET ROLE authenticated;  -- JWT d’un user réel
+-- SELECT public.user_has_feature('play');
+-- SELECT public.user_has_feature('destination');
+-- SELECT key FROM public.features LIMIT 5;
+-- SELECT feature_key FROM public.user_entitlements WHERE user_id = auth.uid();
+-- Attendu : OK (RLS own-row). SPLove+ / Play / Destination inchangés.
+
+-- 4) Inventaire privilèges — uniquement les 7 vues 150
+-- RESET ROLE;
+-- SELECT c.relname,
+--        has_table_privilege('anon', c.oid, 'SELECT') AS anon_sel,
+--        has_table_privilege('authenticated', c.oid, 'SELECT') AS auth_sel,
+--        has_table_privilege('service_role', c.oid, 'SELECT') AS sr_sel,
+--        c.reloptions
+-- FROM pg_class c
+-- JOIN pg_namespace n ON n.oid = c.relnamespace
+-- WHERE n.nspname = 'public'
+--   AND c.relkind = 'v'
+--   AND c.relname IN (
+--     'profiles_with_email','ab_test_engagement','ab_test_onboarding','ab_test_winner',
+--     'real_users','test_users','user_feature_access'
+--   )
+-- ORDER BY 1;
+-- Attendu : anon_sel = false, auth_sel = false, sr_sel = true
+--           (ligne absente = vue jamais créée, OK)
+
+-- 5) service_role (backend) — lecture encore possible
+-- RESET ROLE;  -- ou rôle service_role / postgres
+-- SELECT * FROM public.profiles_with_email LIMIT 1;
+-- SELECT * FROM public.user_feature_access LIMIT 1;
+-- Attendu : OK si la vue existe
+
+-- 6) Non-régression hors 150 (ne PAS durcir ici)
+-- SET ROLE authenticated;
+-- SELECT id FROM public.feed_profiles LIMIT 1;
+-- SELECT id FROM public.feed_profiles_ranked LIMIT 1;
+-- SELECT id FROM public.coup_franc_messages LIMIT 1;
+-- SELECT id FROM public.my_meetups LIMIT 1;
+-- Attendu : même comportement qu’avant 150 (pas un nouveau deny dû à 150).
+-- Ces SELECT ne valident PAS encore l’isolation RLS — migration suivante.

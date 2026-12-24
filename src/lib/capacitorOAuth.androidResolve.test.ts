@@ -6,6 +6,12 @@ const signInNativeAndroidMock = vi.hoisted(() =>
   vi.fn(async () => ({ error: null as Error | null })),
 );
 const isAndroidNativeMock = vi.hoisted(() => vi.fn(() => true));
+const nativePreferredMock = vi.hoisted(() => vi.fn(() => false));
+
+const supabaseAuthorizeUrl =
+  "https://test.supabase.co/auth/v1/authorize?provider=google&redirect_to=splove%3A%2F%2Fauth%2Fcallback";
+const googleAuthorizeUrl =
+  "https://accounts.google.com/o/oauth2/v2/auth?client_id=web&redirect_uri=https%3A%2F%2Ftest.supabase.co%2Fauth%2Fv1%2Fcallback";
 
 vi.mock("@capacitor/app", () => ({
   App: { addListener: vi.fn(() => Promise.resolve({ remove: vi.fn() })) },
@@ -27,9 +33,10 @@ vi.mock("@capacitor/core", () => ({
 vi.mock("./supabase", () => ({
   supabase: {
     auth: {
-      signInWithOAuth: vi.fn(async () => {
-        throw new Error("signInWithOAuth must not run on Android Google button");
-      }),
+      signInWithOAuth: vi.fn(async () => ({
+        data: { url: supabaseAuthorizeUrl },
+        error: null,
+      })),
       getSession: vi.fn(),
       signInWithIdToken: vi.fn(),
     },
@@ -53,6 +60,11 @@ vi.mock("./googleSignInOverlay", () => ({
 
 vi.mock("./iosGoogleOAuthDisplay", () => ({
   hideIosGoogleOAuthConnectingOverlay: vi.fn(),
+}));
+
+vi.mock("./androidGoogleOAuthDisplay", () => ({
+  hideAndroidGoogleOAuthConnectingOverlay: vi.fn(),
+  showAndroidGoogleOAuthConnectingOverlay: vi.fn(),
 }));
 
 vi.mock("./authOAuthUserMessage", () => ({
@@ -86,36 +98,53 @@ vi.mock("./env", async (importOriginal) => {
   };
 });
 
+vi.mock("./iosGoogleOAuthBrowserTarget", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./iosGoogleOAuthBrowserTarget")>();
+  return {
+    ...actual,
+    resolveIosGoogleOAuthBrowserTarget: vi.fn(async () => ({
+      url: googleAuthorizeUrl,
+      strategy: "google_direct",
+      reason: null,
+    })),
+  };
+});
+
 vi.mock("./googleNativeSignIn", () => ({
   isAndroidGoogleNativeEnabled: () => isAndroidNativeMock(),
+  isAndroidGoogleNativeSignInPreferred: () => nativePreferredMock(),
   signInWithGoogleNativeAndroid: () => signInNativeAndroidMock(),
 }));
 
-describe("signInWithGoogleOAuth Android — Google Sign-In natif only", () => {
+describe("signInWithGoogleOAuth Android — OAuth navigateur + overlay", () => {
   beforeEach(() => {
     resetOAuthBrowserWaitStateForTests();
     isAndroidNativeMock.mockReturnValue(true);
+    nativePreferredMock.mockReturnValue(false);
     signInNativeAndroidMock.mockReset();
     signInNativeAndroidMock.mockResolvedValue({ error: null });
     vi.mocked(Browser.open).mockReset();
+    vi.mocked(Browser.open).mockResolvedValue();
   });
 
-  it("utilise le login natif et n’ouvre jamais Browser.open", async () => {
+  it("résout Supabase puis ouvre accounts.google.com (pas supabase.co)", async () => {
+    const { error } = await signInWithGoogleOAuth();
+
+    expect(error).toBeNull();
+    expect(signInNativeAndroidMock).not.toHaveBeenCalled();
+    expect(Browser.open).toHaveBeenCalledTimes(1);
+    const opened = vi.mocked(Browser.open).mock.calls[0]?.[0]?.url ?? "";
+    expect(opened).toContain("accounts.google.com");
+    expect(new URL(opened).hostname).toBe("accounts.google.com");
+  });
+
+  it("VITE_ANDROID_GOOGLE_NATIVE : login natif sans Custom Tab", async () => {
+    nativePreferredMock.mockReturnValue(true);
+
     const { error } = await signInWithGoogleOAuth();
 
     expect(error).toBeNull();
     expect(signInNativeAndroidMock).toHaveBeenCalledTimes(1);
-    expect(Browser.open).not.toHaveBeenCalled();
-  });
-
-  it("en cas d’échec natif : erreur claire, pas de Custom Tab", async () => {
-    signInNativeAndroidMock.mockResolvedValue({
-      error: new Error("SocialLogin.initialize a échoué. code=10"),
-    });
-
-    const { error } = await signInWithGoogleOAuth();
-
-    expect(error?.message).toMatch(/SocialLogin|échoué|10/i);
     expect(Browser.open).not.toHaveBeenCalled();
   });
 });

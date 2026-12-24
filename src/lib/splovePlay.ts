@@ -144,18 +144,20 @@ export function formatReceivedPlayPresentation(
   };
 }
 
-/** Ligne notification : « Linda vous a envoyé un 💜 Victoire. » */
+/** Ligne notification / push des abonnés Play ou SPLove+ : jamais le type ni la couleur. */
 export function formatPlaySentNotificationLine(
   t: (key: string, vars?: Record<string, string | number>) => string,
-  play: unknown,
   name: string,
 ): string {
-  const resolved = resolveSplovePlayType(play);
-  const meta = SPLOVE_PLAY_META[resolved];
-  const playLabel = splovePlayNotificationLabel(t, resolved);
-  return t("splovePlay.notif.receivedLine", {
-    name,
-    emoji: meta.emoji,
-    playLabel,
-  });
+  return t("splovePlay.notif.receivedLine", { name });
+}
+
+/**
+ * Destinataire sans Play ni SPLove+ : prénom + phrase neutre, sans emoji ni type d'intention.
+ */
+export function formatLockedPlaySentNotificationLine(
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  name: string,
+): string {
+  return t("splovePlay.notif.receivedLineLocked", { name });
 }

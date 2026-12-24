@@ -2,6 +2,7 @@ import { CapacitorHttp } from "@capacitor/core";
 import { env } from "./env";
 import { PROFILE_PHOTOS_BUCKET } from "./profilePhotoSignedUrl";
 import { PROFILE_PHOTO_JPEG_MIME } from "./profilePhotoNormalize";
+import { PhotoUploadLog } from "./photoUploadLog";
 
 const UPLOAD_TIMEOUT_MS = 60_000;
 
@@ -10,10 +11,9 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   if (bytes.length === 0) return "";
   let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const slice = bytes.subarray(offset, offset + chunkSize);
-    binary += String.fromCharCode(...slice);
+  // Évite `String.fromCharCode(...largeSlice)` — dépassement de pile WKWebView iOS.
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
   }
   return btoa(binary);
 }
@@ -48,6 +48,16 @@ export async function uploadProfilePhotoJpegViaCapacitorHttp(
   const url = buildStorageObjectUploadUrl(objectPath);
   const base64 = arrayBufferToBase64(jpegBytes);
 
+  PhotoUploadLog.storagePostStart({
+    userId: objectPath.split("/")[0] ?? "unknown",
+    bucket: PROFILE_PHOTOS_BUCKET,
+    objectPath,
+    transport: "capacitor_http",
+    bodyBytes: jpegBytes.byteLength,
+    contentType,
+    hasSession: true,
+  });
+
   const response = await Promise.race([
     CapacitorHttp.request({
       url,
@@ -57,10 +67,10 @@ export async function uploadProfilePhotoJpegViaCapacitorHttp(
         apikey: anonKey,
         "Content-Type": contentType,
         "cache-control": "max-age=3600",
-        "x-upsert": "true",
       },
       data: base64,
       dataType: "file",
+      shouldEncodeUrlParams: false,
     }),
     new Promise<never>((_, reject) => {
       window.setTimeout(() => reject(new Error("profile_photo_upload_timeout")), UPLOAD_TIMEOUT_MS);
@@ -68,18 +78,34 @@ export async function uploadProfilePhotoJpegViaCapacitorHttp(
   ]);
 
   const status = response.status;
+  const responseBodyPreview =
+    typeof response.data === "string"
+      ? response.data.slice(0, 200)
+      : JSON.stringify(response.data ?? "").slice(0, 200);
+
   if (status < 200 || status >= 300) {
-    const detail =
-      typeof response.data === "string"
-        ? response.data.slice(0, 200)
-        : JSON.stringify(response.data ?? "").slice(0, 200);
+    PhotoUploadLog.storagePostDone({
+      userId: objectPath.split("/")[0] ?? "unknown",
+      objectPath,
+      httpStatus: status,
+      responseBodyPreview,
+      byteLength: jpegBytes.byteLength,
+    });
     console.error("[profilePhoto] capacitor_upload_http_error", {
       status,
       objectPath,
-      detail,
+      detail: responseBodyPreview,
     });
     throw new Error(`profile_photo_upload_http_${status}`);
   }
+
+  PhotoUploadLog.storagePostDone({
+    userId: objectPath.split("/")[0] ?? "unknown",
+    objectPath,
+    httpStatus: status,
+    responseBodyPreview: responseBodyPreview || null,
+    byteLength: jpegBytes.byteLength,
+  });
 
   return { status, byteLength: jpegBytes.byteLength };
 }

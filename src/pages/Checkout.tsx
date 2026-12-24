@@ -1,12 +1,12 @@
 import { Navigate, useNavigate } from "react-router-dom";
-import { BETA_MODE } from "../constants/beta";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
 import { useTranslation } from "../i18n/useTranslation";
 
 export default function Checkout() {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
-  if (BETA_MODE) {
+  if (isPublicBetaFreeMode()) {
     return <Navigate to="/splove-plus" replace />;
   }
 

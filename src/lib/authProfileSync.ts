@@ -1,3 +1,4 @@
+import { isAccountDeletionInProgress } from "./accountDeletionGuard";
 import { supabase } from "./supabase";
 
 function isDuplicateInsertError(err: {
@@ -57,6 +58,11 @@ export async function ensureProfileRowForAuthUserId(authUserId: string): Promise
       return null;
     }
     return res.data;
+  }
+
+  if (await isAccountDeletionInProgress(authUserId)) {
+    console.warn("[ensureProfileRowForAuthUserId] skipped — account deletion in progress");
+    return false;
   }
 
   const existingProfile = await fetchExisting();

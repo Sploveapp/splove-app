@@ -210,3 +210,58 @@ export function statusBadgeLabel(
   return null;
 }
 
+/** Badge créneau épinglé (chat meetup) — libellés avec emoji, hors fil messages. */
+export type ChatMeetupSlotBadgeTone = "pending" | "success" | "warning" | "danger" | "muted";
+
+export function chatMeetupSlotStatusBadge(
+  status: string | null | undefined,
+  tr: (key: string) => string,
+): { emoji: string; text: string; tone: ChatMeetupSlotBadgeTone } | null {
+  const s = normalizeActivityProposalStatus(status);
+  if (s === "pending") return { emoji: "⏳", text: tr("chat_slot_status_pending"), tone: "pending" };
+  if (s === "accepted") return { emoji: "🟢", text: tr("chat_slot_status_accepted"), tone: "success" };
+  if (s === "reschedule_requested" || s === "countered" || s === "replaced") {
+    return { emoji: "🔁", text: tr("chat_slot_status_counter"), tone: "warning" };
+  }
+  if (s === "declined") return { emoji: "❌", text: tr("chat_slot_status_declined"), tone: "danger" };
+  if (s === "expired") return { emoji: "⌛", text: tr("chat_slot_status_expired"), tone: "muted" };
+  if (s === "cancelled") return { emoji: "❌", text: tr("chat_slot_status_declined"), tone: "danger" };
+  return null;
+}
+
+export function chatMeetupSlotBadgeSurfaceClass(tone: ChatMeetupSlotBadgeTone): string {
+  if (tone === "success") return "border-emerald-400/35 bg-emerald-500/15 text-emerald-100";
+  if (tone === "warning") return "border-amber-400/35 bg-amber-500/15 text-amber-100";
+  if (tone === "danger") return "border-rose-400/35 bg-rose-500/15 text-rose-100";
+  if (tone === "muted") return "border-app-border/80 bg-app-bg/80 text-app-muted";
+  return "border-amber-400/30 bg-amber-500/10 text-amber-100";
+}
+
+/** Date et heure séparées pour la carte créneau épinglée. */
+export function formatProposalScheduleLines(
+  row: ActivityProposalRowLike,
+  locale: string,
+  slotPendingLabel: string,
+): { dateLine: string; timeLine: string | null } {
+  if (row.scheduled_at) {
+    try {
+      const d = new Date(row.scheduled_at);
+      if (!Number.isNaN(d.getTime())) {
+        return {
+          dateLine: d.toLocaleDateString(locale, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          }),
+          timeLine: d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+        };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const slot = row.time_slot?.trim();
+  if (slot) return { dateLine: slot, timeLine: null };
+  return { dateLine: slotPendingLabel, timeLine: null };
+}
+

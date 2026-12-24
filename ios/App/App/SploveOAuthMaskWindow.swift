@@ -88,7 +88,8 @@ final class SploveOAuthMaskWindow {
             self.titleLabel?.text = title
             self.subtitleLabel?.text = subtitle
             maskWindow.isHidden = false
-            maskWindow.makeKeyAndVisible()
+            // Ne pas appeler makeKeyAndVisible — voler la key window casse
+            // ASWebAuthenticationSession (callback splove:// jamais reçu → écran bloqué).
         }
     }
 }

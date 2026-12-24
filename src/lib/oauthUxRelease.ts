@@ -10,6 +10,7 @@ import {
 } from "./postOAuthSplash";
 import { hideGoogleSignInOverlay, isGoogleSignInOverlayMounted } from "./googleSignInOverlay";
 import { hideSploveIosOAuthMask } from "./sploveIosGoogleOAuth";
+import { hideAndroidGoogleOAuthConnectingOverlay } from "./androidGoogleOAuthDisplay";
 import { isNativeCapacitorApp } from "./authRedirect";
 import { scrubOAuthTokensFromNativeWindow } from "./scrubOAuthUrlFromWindow";
 import { notifyOAuthUxOverlayChanged } from "./oauthUxNotify";
@@ -98,6 +99,7 @@ export function releasePostAuthUi(trigger: string, route?: PostAuthUiRoute): voi
   }
   hideGoogleSignInOverlay(trigger);
   void hideSploveIosOAuthMask();
+  hideAndroidGoogleOAuthConnectingOverlay(trigger, { force: true });
 
   if (route) {
     ensurePostAuthHashRoute(route);

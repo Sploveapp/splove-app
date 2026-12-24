@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import {
   APP_BG,
@@ -13,74 +14,116 @@ import {
   TEXT_ON_BRAND,
 } from "../constants/theme";
 import { useTranslation } from "../i18n/useTranslation";
-const CONFIRM_WORD = "SUPPRIMER";
-
-function mapDeleteAccountFailureMessage(
-  t: (key: string, vars?: Record<string, string | number>) => string,
-  payload: { ok?: boolean; error?: string } | null,
-  invokeError: unknown,
-): string {
-  const code = payload?.error?.trim();
-  if (code === "missing_authorization" || code === "unauthorized") {
-    return t("session_expired_relogin");
-  }
-  if (code === "confirmation_invalid") return t("delete_input_error");
-  if (code === "server_misconfigured") return t("delete_error_service");
-  if (
-    code === "delete_messages_failed" ||
-    code === "delete_matches_failed" ||
-    code === "delete_profile_failed" ||
-    code === "delete_auth_user_failed"
-  ) {
-    return t("delete_error_cleanup");
-  }
-  const ie = invokeError as { message?: string } | undefined;
-  const msg = (ie?.message ?? "").toLowerCase();
-  if (
-    msg.includes("404") ||
-    msg.includes("not found") ||
-    msg.includes("non-2xx") ||
-    msg.includes("edge function")
-  ) {
-    return t("delete_error_function");
-  }
-  if (msg.includes("failed to fetch") || msg.includes("network")) {
-    return t("delete_error_network");
-  }
-  return t("delete_unavailable");
-}
+import {
+  markAccountDeletionLocalSignOutFailed,
+  markAccountDeletionStoragePending,
+  markAccountDeletionSuccess,
+} from "../lib/accountDeletionUserMessage";
+import {
+  ACCOUNT_DELETION_CONFIRM_PHRASE,
+  deleteAccountFailureMessageKey,
+  describeDeleteAccountInvokeError,
+  endAccountDeletion,
+  interpretDeleteAccountInvoke,
+  tryBeginAccountDeletion,
+  type DeleteAccountPayload,
+} from "../lib/accountDeletionFlow";
+import { clearPersistedAuthSession } from "../lib/clearPersistedAuthSession";
+import {
+  DeleteAccountFarewellDialog,
+  type DeleteAccountDialogPhase,
+} from "../components/account/DeleteAccountFarewellDialog";
 
 export default function AccountSettings() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { user, refetchProfile, signOut } = useAuth();
+  const { user, refetchProfile, finishDeletedAccountSession, accountDeletionHold } = useAuth();
 
   const [pauseLoading, setPauseLoading] = useState(false);
+  const [pauseStatusLoading, setPauseStatusLoading] = useState(false);
+  const [pauseStatus, setPauseStatus] = useState<"active" | "paused" | null>(null);
   const [deactivateLoading, setDeactivateLoading] = useState(false);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteInput, setDeleteInput] = useState("");
-  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deletePhase, setDeletePhase] = useState<DeleteAccountDialogPhase | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [storageCleanupPending, setStorageCleanupPending] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const deleteLockRef = useRef({ inFlight: false });
 
-  const canSubmitDelete = deleteInput === CONFIRM_WORD && !deleteLoading;
+  useEffect(() => {
+    if (!user?.id) {
+      setPauseStatus(null);
+      setPauseStatusLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPauseStatusLoading(true);
+    void (async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("is_paused")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error || !data) {
+        console.warn("[account] pause status", error?.message ?? "missing_profile");
+        setPauseStatus(null);
+        setActionMessage(t("action_impossible"));
+      } else {
+        setPauseStatus(data.is_paused === true ? "paused" : "active");
+      }
+      setPauseStatusLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, t]);
 
   async function handlePause() {
-    if (!user?.id || pauseLoading) return;
+    if (!user?.id || pauseLoading || pauseStatus !== "active") return;
     setActionMessage(null);
     setPauseLoading(true);
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("profiles")
         .update({ is_paused: true, is_active: false })
-        .eq("id", user.id);
-      if (error) {
-        console.warn("[account] pause", error.message);
+        .eq("id", user.id)
+        .eq("is_paused", false)
+        .select("id");
+      if (error || data?.length !== 1) {
+        console.warn("[account] pause", error?.message ?? "no_row");
         setActionMessage(t("action_impossible"));
         return;
       }
+      setPauseStatus("paused");
       await refetchProfile();
       setActionMessage(t("account_paused"));
+    } finally {
+      setPauseLoading(false);
+    }
+  }
+
+  async function handleResume() {
+    if (!user?.id || pauseLoading || pauseStatus !== "paused") return;
+    setActionMessage(null);
+    setPauseLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .update({ is_paused: false, is_active: true })
+        .eq("id", user.id)
+        .eq("is_paused", true)
+        .eq("is_active", false)
+        .or("is_banned.is.null,is_banned.eq.false")
+        .is("deleted_at", null)
+        .select("id");
+      if (error || data?.length !== 1) {
+        console.warn("[account] resume", error?.message ?? "no_row");
+        setActionMessage(t("action_impossible"));
+        return;
+      }
+      setPauseStatus("active");
+      await refetchProfile();
+      setActionMessage(t("account_resumed"));
     } finally {
       setPauseLoading(false);
     }
@@ -108,52 +151,115 @@ export default function AccountSettings() {
     }
   }
 
-  async function handleConfirmDelete() {
-    if (!user?.id || deleteLoading) return;
-    if (deleteInput !== CONFIRM_WORD) {
-      setDeleteError(t("delete_input_error"));
-      return;
-    }
+  function closeDeleteDialog() {
+    if (deleteLockRef.current.inFlight) return;
+    setDeletePhase(null);
     setDeleteError(null);
-    setDeleteLoading(true);
+    setStorageCleanupPending(false);
+  }
+
+  async function handleConfirmDelete() {
+    if (!user?.id || !tryBeginAccountDeletion(deleteLockRef.current)) return;
+    setDeleteError(null);
+    setStorageCleanupPending(false);
+    setDeletePhase("deleting");
+    let confirmed = false;
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData.session?.access_token;
       if (!token) {
-        setDeleteError(t("session_expired_relogin"));
+        try {
+          await supabase.auth.startAutoRefresh();
+        } catch {
+          /* ignore */
+        }
+        setDeletePhase("confirm");
+        setDeleteError(t(deleteAccountFailureMessageKey({ kind: "no_session", serverError: null })));
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke<{ ok?: boolean; error?: string }>(
-        "delete-my-account",
-        {
-          body: { confirmPhrase: CONFIRM_WORD },
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
+      try {
+        await supabase.auth.stopAutoRefresh();
+      } catch {
+        /* ignore */
+      }
 
-      const payload = data ?? null;
-      const ok = Boolean(!error && payload?.ok === true);
-
-      console.warn("[account] delete-my-account result", {
-        ok,
-        serverError: payload?.error ?? null,
-        invokeMessage: error?.message ?? null,
+      const { data, error } = await supabase.functions.invoke<DeleteAccountPayload>("delete-my-account", {
+        body: { confirmPhrase: ACCOUNT_DELETION_CONFIRM_PHRASE },
+        headers: { Authorization: `Bearer ${token}` },
       });
 
-      if (!ok) {
-        setDeleteError(mapDeleteAccountFailureMessage(t, payload, error));
+      let payload = data ?? null;
+      if (!payload && error instanceof FunctionsHttpError) {
+        payload = (await error.context.json().catch(() => null)) as DeleteAccountPayload | null;
+      }
+      const described = describeDeleteAccountInvokeError(error);
+      const outcome = interpretDeleteAccountInvoke({
+        invokeFailed: Boolean(error),
+        payload,
+        httpStatus: described.httpStatus,
+        transport: described.transport,
+        sessionPresent: true,
+      });
+
+      console.warn("[account] delete-my-account result", {
+        outcome: outcome.outcome,
+        failureKind: outcome.outcome === "failure" ? outcome.kind : null,
+        authDeleted: payload?.authDeleted ?? null,
+        storagePending: payload?.storagePending ?? null,
+        serverError: payload?.error ?? null,
+        httpStatus: described.httpStatus,
+        transport: described.transport,
+      });
+
+      if (outcome.outcome !== "success") {
+        try {
+          await supabase.auth.startAutoRefresh();
+        } catch {
+          /* ignore */
+        }
+        setDeletePhase("confirm");
+        setDeleteError(t(deleteAccountFailureMessageKey(outcome)));
         return;
       }
-      setDeleteModalOpen(false);
-      setDeleteInput("");
-      await signOut({ scope: "local" });
+
+      confirmed = true;
+      setStorageCleanupPending(outcome.storagePending);
+      const storageCleared = await clearPersistedAuthSession();
+      if (storageCleared) {
+        if (outcome.storagePending) markAccountDeletionStoragePending();
+        else markAccountDeletionSuccess();
+        setDeletePhase("success");
+      } else {
+        markAccountDeletionLocalSignOutFailed();
+        setDeletePhase("local_failed");
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await finishDeletedAccountSession();
       navigate("/auth", { replace: true });
     } catch (error) {
       console.warn("[account] delete-my-account exception", error);
-      setDeleteError(mapDeleteAccountFailureMessage(t, null, error));
+      if (!confirmed) {
+        try {
+          await supabase.auth.startAutoRefresh();
+        } catch {
+          /* ignore */
+        }
+        const described = describeDeleteAccountInvokeError(error);
+        const outcome = interpretDeleteAccountInvoke({
+          invokeFailed: true,
+          payload: null,
+          httpStatus: described.httpStatus,
+          transport: described.transport,
+          sessionPresent: true,
+        });
+        setDeletePhase("confirm");
+        setDeleteError(
+          t(outcome.outcome === "failure" ? deleteAccountFailureMessageKey(outcome) : "delete_error_final"),
+        );
+      }
     } finally {
-      setDeleteLoading(false);
+      endAccountDeletion(deleteLockRef.current);
     }
   }
 
@@ -257,21 +363,25 @@ export default function AccountSettings() {
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             <button
               type="button"
-              disabled={pauseLoading}
-              onClick={() => void handlePause()}
+              disabled={pauseLoading || pauseStatusLoading || pauseStatus === null}
+              onClick={() => void (pauseStatus === "paused" ? handleResume() : handlePause())}
               style={{
                 width: "100%",
                 padding: "12px 14px",
                 borderRadius: "12px",
                 border: "none",
-                background: pauseLoading ? CTA_DISABLED_BG : BRAND_BG,
+                background: pauseLoading || pauseStatusLoading || pauseStatus === null ? CTA_DISABLED_BG : BRAND_BG,
                 color: TEXT_ON_BRAND,
                 fontSize: "14px",
                 fontWeight: 600,
-                cursor: pauseLoading ? "wait" : "pointer",
+                cursor: pauseLoading || pauseStatusLoading || pauseStatus === null ? "wait" : "pointer",
               }}
             >
-              {pauseLoading ? t("account_in_progress") : t("account_pause")}
+              {pauseLoading || pauseStatusLoading
+                ? t("account_in_progress")
+                : pauseStatus === "paused"
+                  ? t("account_resume")
+                  : t("account_pause")}
             </button>
 
             <button
@@ -296,9 +406,10 @@ export default function AccountSettings() {
             <button
               type="button"
               onClick={() => {
+                if (deleteLockRef.current.inFlight) return;
                 setDeleteError(null);
-                setDeleteInput("");
-                setDeleteModalOpen(true);
+                setStorageCleanupPending(false);
+                setDeletePhase("confirm");
               }}
               style={{
                 width: "100%",
@@ -316,6 +427,20 @@ export default function AccountSettings() {
             </button>
           </div>
 
+          {accountDeletionHold ? (
+            <p
+              style={{
+                margin: "14px 0 0 0",
+                fontSize: "13px",
+                fontWeight: 500,
+                color: "#F87171",
+                lineHeight: 1.45,
+              }}
+            >
+              {t("delete_incomplete_hold")}
+            </p>
+          ) : null}
+
           {actionMessage ? (
             <p
               style={{
@@ -332,126 +457,14 @@ export default function AccountSettings() {
         </section>
       </main>
 
-      {deleteModalOpen ? (
-        <div
-          role="presentation"
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 60,
-            background: "rgba(15, 23, 42, 0.45)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
-          onClick={() => (deleteLoading ? undefined : setDeleteModalOpen(false))}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-account-title"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: "100%",
-              maxWidth: "360px",
-              borderRadius: "20px",
-              background: APP_CARD,
-              padding: "24px",
-              boxShadow: "0 12px 40px rgba(0,0,0,0.18)",
-            }}
-          >
-            <h2
-              id="delete-account-title"
-              style={{
-                margin: "0 0 8px 0",
-                fontSize: "18px",
-                fontWeight: 700,
-                color: APP_TEXT,
-                lineHeight: 1.3,
-              }}
-            >
-              {t("delete_confirm_title")}
-            </h2>
-            <p
-              style={{
-                margin: "0 0 16px 0",
-                fontSize: "14px",
-                fontWeight: 500,
-                color: APP_TEXT_MUTED,
-                lineHeight: 1.5,
-              }}
-            >
-              {t("delete_confirm_desc")}{" "}
-              <strong style={{ color: APP_TEXT }}>{CONFIRM_WORD}</strong> {t("delete_confirm_suffix")}
-            </p>
-            <input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="characters"
-              value={deleteInput}
-              onChange={(e) => {
-                setDeleteInput(e.target.value);
-                setDeleteError(null);
-              }}
-              placeholder={CONFIRM_WORD}
-              style={{
-                width: "100%",
-                boxSizing: "border-box",
-                marginBottom: "12px",
-                padding: "12px 14px",
-                borderRadius: "12px",
-                border: "1px solid #2A2A2E",
-                background: APP_BG,
-                color: APP_TEXT,
-                fontSize: "15px",
-                fontWeight: 600,
-                letterSpacing: "0.04em",
-              }}
-            />
-            {deleteError ? (
-              <p style={{ margin: "0 0 12px 0", fontSize: "13px", color: "#F87171" }}>{deleteError}</p>
-            ) : null}
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              <button
-                type="button"
-                disabled={!canSubmitDelete}
-                onClick={() => void handleConfirmDelete()}
-                style={{
-                  width: "100%",
-                  padding: "12px 14px",
-                  borderRadius: "12px",
-                  border: "none",
-                  background: !canSubmitDelete ? CTA_DISABLED_BG : "#DC2626",
-                  color: "#fff",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  cursor: !canSubmitDelete ? "not-allowed" : deleteLoading ? "wait" : "pointer",
-                }}
-              >
-                {deleteLoading ? t("delete_now") : t("delete_confirm_button")}
-              </button>
-              <button
-                type="button"
-                disabled={deleteLoading}
-                onClick={() => setDeleteModalOpen(false)}
-                style={{
-                  width: "100%",
-                  padding: "12px 14px",
-                  borderRadius: "12px",
-                  border: "1px solid #2A2A2E",
-                  background: "transparent",
-                  color: APP_TEXT_MUTED,
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  cursor: deleteLoading ? "wait" : "pointer",
-                }}
-              >
-                {t("cancel")}
-              </button>
-            </div>
-          </div>
-        </div>
+      {deletePhase ? (
+        <DeleteAccountFarewellDialog
+          phase={deletePhase}
+          error={deleteError}
+          storagePending={storageCleanupPending}
+          onStay={closeDeleteDialog}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       ) : null}
     </div>
   );

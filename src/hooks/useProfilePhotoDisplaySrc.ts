@@ -277,8 +277,8 @@ export async function resolveProfilePhotoStoredRefDisplayUrls(storedRef: string)
   const filtered = filterProfilePhotoDisplayUrls(out);
   if (filtered.length > 0) return filtered;
 
-  // Dernier recours : URL HTTP(S) déjà en BDD (évite fallback SPLove / no_candidates).
-  if (raw.startsWith("http://") || raw.startsWith("https://")) {
+  // Dernier recours : uniquement les références autorisées en accès direct.
+  if (shouldPassThroughProfilePhotoDisplayUrl(raw)) {
     console.log("[PROFILE_PHOTO_FIX] direct_url_used", { field: "stored_ref" });
     console.log("[PROFILE_PHOTO_FIX] preview_ready", { sourceKind: "direct_https" });
     return [raw];
@@ -307,6 +307,7 @@ export function useProfilePhotoDisplaySrc(
     [refsKey],
   );
 
+  const [resolvedRefsKey, setResolvedRefsKey] = useState<string | null>(null);
   const [refIndex, setRefIndex] = useState(0);
   const [urlCandidates, setUrlCandidates] = useState<string[]>([]);
   const [urlIndex, setUrlIndex] = useState(0);
@@ -316,8 +317,10 @@ export function useProfilePhotoDisplaySrc(
   const genRef = useRef(0);
   const refsRef = useRef(refs);
   refsRef.current = refs;
+  const refsKeyRef = useRef(refsKey);
+  refsKeyRef.current = refsKey;
 
-  const applyRef = useCallback(async (ref: string, ri: number): Promise<boolean> => {
+  const applyRef = useCallback(async (ref: string, ri: number, gen: number): Promise<boolean> => {
     const ctx = logContextRef.current;
     const field = fieldForRef(ctx, ref);
     logSelected(ref);
@@ -330,7 +333,9 @@ export function useProfilePhotoDisplaySrc(
       refIndex: ri,
       candidateCount: refsRef.current.length,
     });
+    const requestKey = refsKeyRef.current;
     const candidates = await resolveProfilePhotoStoredRefDisplayUrls(ref);
+    if (genRef.current !== gen || refsKeyRef.current !== requestKey) return false;
     const objectPath =
       profilePhotoObjectPathFromStoredValue(ref) ??
       profilePhotoObjectPathFromStoredValue(normalizeProfilePhotoStoredRef(ref, supabase));
@@ -386,6 +391,8 @@ export function useProfilePhotoDisplaySrc(
   }, []);
 
   useEffect(() => {
+    const gen = ++genRef.current;
+    setResolvedRefsKey(refsKey);
     setRefIndex(0);
     setUrlCandidates([]);
     setUrlIndex(0);
@@ -422,7 +429,7 @@ export function useProfilePhotoDisplaySrc(
     if (
       syncImmediate.length === 0 &&
       firstStored &&
-      (firstStored.startsWith("http://") || firstStored.startsWith("https://"))
+      shouldPassThroughProfilePhotoDisplayUrl(firstStored)
     ) {
       console.log("[PROFILE_PHOTO_FIX] direct_url_used", {
         field: fieldForRef(ctx, firstStored) ?? "stored_ref",
@@ -473,11 +480,10 @@ export function useProfilePhotoDisplaySrc(
       return;
     }
 
-    const gen = ++genRef.current;
     const hasDirectHttpsSticky =
       syncImmediate.length === 0 &&
       Boolean(firstStored) &&
-      (firstStored.startsWith("http://") || firstStored.startsWith("https://"));
+      shouldPassThroughProfilePhotoDisplayUrl(firstStored);
     if (syncImmediate.length === 0 && !hasDirectHttpsSticky) {
       setIsLoading(true);
       setUrlCandidates([]);
@@ -485,8 +491,8 @@ export function useProfilePhotoDisplaySrc(
 
     void (async () => {
       for (let i = 0; i < refs.length; i += 1) {
-        const ok = await applyRef(refs[i], i);
-        if (genRef.current !== gen) return;
+        const ok = await applyRef(refs[i], i, gen);
+        if (genRef.current !== gen || refsKeyRef.current !== refsKey) return;
         if (ok) return;
         logError(refs[i]);
         emitConnectedPhotoLog(ctx, "field_failed", {
@@ -495,7 +501,7 @@ export function useProfilePhotoDisplaySrc(
           error: "url_resolution_failed",
         });
       }
-      if (genRef.current !== gen) return;
+      if (genRef.current !== gen || refsKeyRef.current !== refsKey) return;
       const fallback = syncFallbackForRef(refs[0]);
       if (fallback) {
         setRefIndex(0);
@@ -528,12 +534,16 @@ export function useProfilePhotoDisplaySrc(
         extra: { candidateCount: refs.length },
       });
     })();
+    return () => { ++genRef.current; };
   }, [refsKey, applyRef]);
 
-  const activeRef = refs[refIndex] ?? refs[0] ?? null;
+  const stateMatchesRefs = resolvedRefsKey === refsKey;
+  const activeRef = (stateMatchesRefs ? refs[refIndex] : refs[0]) ?? refs[0] ?? null;
   const syncFallback = syncFallbackForRef(activeRef);
   const candidateSrc =
-    urlCandidates.length > 0 ? (urlCandidates[urlIndex] ?? null) : null;
+    stateMatchesRefs && urlCandidates.length > 0
+      ? (urlCandidates[urlIndex] ?? null)
+      : null;
   const src =
     candidateSrc && !isProfilePhotosPublicStorageUrl(candidateSrc)
       ? candidateSrc
@@ -544,6 +554,7 @@ export function useProfilePhotoDisplaySrc(
   const activeField = fieldForRef(logContext, activeRef);
 
   const advance = useCallback(() => {
+    if (!stateMatchesRefs || refsKeyRef.current !== refsKey) return;
     const ctx = logContextRef.current;
     const currentSrc = urlCandidates[urlIndex] ?? activeRef ?? "";
     logError(currentSrc || activeRef || "unknown");
@@ -619,9 +630,11 @@ export function useProfilePhotoDisplaySrc(
     setUrlCandidates([]);
     setUrlIndex(0);
 
+    const gen = genRef.current;
     void (async () => {
       for (let i = nextRef; i < refsRef.current.length; i += 1) {
-        const ok = await applyRef(refsRef.current[i], i);
+        const ok = await applyRef(refsRef.current[i], i, gen);
+        if (genRef.current !== gen || refsKeyRef.current !== refsKey) return;
         if (ok) return;
         logError(refsRef.current[i]);
         emitConnectedPhotoLog(ctx, "field_failed", {
@@ -637,9 +650,10 @@ export function useProfilePhotoDisplaySrc(
         candidateCount: refsRef.current.length,
       });
     })();
-  }, [activeRef, applyRef, refIndex, urlCandidates, urlIndex]);
+  }, [activeRef, applyRef, refIndex, urlCandidates, urlIndex, stateMatchesRefs, refsKey, isLoading, isFailed]);
 
   const onImageLoad = useCallback(() => {
+    if (!stateMatchesRefs || refsKeyRef.current !== refsKey) return;
     const ctx = logContextRef.current;
     const loadedUrl = urlCandidates[urlIndex] ?? activeRef ?? "";
     logOk(loadedUrl);
@@ -668,7 +682,7 @@ export function useProfilePhotoDisplaySrc(
         displayUrl: photoUrlPrefix(loadedUrl),
       });
     }
-  }, [activeRef, urlCandidates, urlIndex]);
+  }, [activeRef, urlCandidates, urlIndex, stateMatchesRefs, refsKey, isLoading, isFailed]);
 
   const onImageError = useCallback(() => {
     advance();
@@ -695,8 +709,8 @@ export function useProfilePhotoDisplaySrc(
 
   return {
     src,
-    isLoading,
-    isFailed,
+    isLoading: stateMatchesRefs ? isLoading : refs.length > 0,
+    isFailed: stateMatchesRefs ? isFailed : false,
     activeRef,
     activeField,
     urlIndex,

@@ -11,6 +11,12 @@ import {
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import {
+  isServerAccountDeletedStatus,
+  readAccountDeletionStatus,
+  shouldBlockProfileRecreation,
+} from "../lib/accountDeletionGuard";
+import { clearPersistedAuthSession } from "../lib/clearPersistedAuthSession";
 import { ensureProfileRowForAuthUserId } from "../lib/authProfileSync";
 import { normalizeProfileRowCanonicalPhotos } from "../lib/onboardingProfilePhotos";
 import { isNativeCapacitorApp } from "../lib/authRedirect";
@@ -37,6 +43,10 @@ import {
 } from "../lib/profileScreenHydrate";
 import { deferSecondaryWork } from "../lib/deferSecondaryWork";
 import { resolveAppShellState, type AppShellState } from "../lib/appShellState";
+import {
+  resolveProfileReadAvailability,
+  shouldCreateEmptyProfile,
+} from "../lib/bootRouteDecision";
 import type { AppProfile } from "../lib/appProfile";
 import { isProfileRecord } from "../lib/appProfile";
 import { isProfileReadyForDiscover } from "../lib/onboardingDiscoverReadiness";
@@ -116,6 +126,15 @@ type AuthState = {
   syncAuthSession: () => Promise<boolean>;
   isSigningOut: boolean;
   signOut: (options?: { scope?: "global" | "local" | "others" }) => Promise<void>;
+  /**
+   * Après suppression Auth confirmée : vide la session React et le stockage local,
+   * sans redirection vers `/` (l’écran de connexion affiche le résultat).
+   */
+  finishDeletedAccountSession: () => Promise<{ storageCleared: boolean }>;
+  /** Compte encore actif, profil absent à cause d’une suppression non aboutie. */
+  accountDeletionHold: boolean;
+  /** Lecture profil échouée. La session reste en place, l’onboarding ne s’ouvre pas. */
+  profileReadFailed: boolean;
   retryProfileLoad: () => void;
   profileLoadError: string | null;
 };
@@ -153,18 +172,66 @@ function profileRowToProfile(row: AppProfile): Profile {
  * Lecture `profiles` en cascade (tiers) : schéma Render partiel → pas de 400 bloquant,
  * la décision auth repose sur un noyau présent dans les paliers bas (flags + id).
  */
+type ProfileLoad = {
+  profile: Profile | null;
+  deletionHold: boolean;
+  availability: "loaded" | "confirmed_missing" | "read_failed";
+};
+
+function profileLoad(
+  profile: Profile | null,
+  deletionHold = false,
+  availability: ProfileLoad["availability"] = profile ? "loaded" : "confirmed_missing",
+): ProfileLoad {
+  return { profile, deletionHold, availability };
+}
+
 async function fetchProfileCore(
   userId: string,
   tiers: string[],
   logLabel: string,
-): Promise<Profile | null> {
+  isCancelled: () => boolean = () => false,
+): Promise<ProfileLoad> {
   const runTiers = () => selectProfilesFirstMatch(supabase, userId, tiers, logLabel);
 
   let { data, usedSelect, lastError } = await runTiers();
 
-  if (!data) {
+  const availability = resolveProfileReadAvailability({
+    hasRow: Boolean(data),
+    readError: Boolean(lastError),
+    timedOut: isCancelled(),
+  });
+  if (!shouldCreateEmptyProfile(availability)) {
+    if (availability === "read_failed") {
+      console.warn("[AuthContext] fetchProfile: lecture interrompue, profil non recréé", {
+        timedOut: isCancelled(),
+        code: lastError?.code ?? null,
+      });
+      return profileLoad(null, false, "read_failed");
+    }
+  } else if (!data) {
+    const deletionStatus = await readAccountDeletionStatus(userId);
+    if (isServerAccountDeletedStatus(deletionStatus)) {
+      console.warn("[AuthContext] fetchProfile — compte déjà supprimé, fermeture de session");
+      try {
+        await supabase.auth.stopAutoRefresh();
+      } catch {
+        /* client sans refresh actif */
+      }
+      await clearPersistedAuthSession();
+      await supabase.auth.signOut({ scope: "local" });
+      await clearPersistedAuthSession();
+      return profileLoad(null, false);
+    }
+    if (shouldBlockProfileRecreation(deletionStatus)) {
+      console.warn("[AuthContext] fetchProfile — suppression incomplète, profil non recréé");
+      return profileLoad(null, true);
+    }
+    if (isCancelled()) {
+      return profileLoad(null, false, "read_failed");
+    }
     const created = await ensureProfileRowForAuthUserId(userId);
-    if (created) {
+    if (created && !isCancelled()) {
       const again = await runTiers();
       data = again.data;
       usedSelect = again.usedSelect;
@@ -173,19 +240,25 @@ async function fetchProfileCore(
   }
 
   if (!data) {
+    if (lastError || isCancelled()) {
+      console.warn("[AuthContext] fetchProfile: lecture en échec, profil non recréé", {
+        code: lastError?.code ?? null,
+      });
+      return profileLoad(null, false, "read_failed");
+    }
     if (import.meta.env.DEV) {
       console.log("[PROFILE_CORE_LOAD_FAILED]", {
         context: "[AuthContext] fetchProfile",
         userId: userId.slice(0, 8) + "…",
-        message: lastError?.message ?? "no_row",
-        code: lastError?.code ?? null,
+        message: "no_row",
+        code: null,
       });
     }
     console.warn("[AuthContext] fetchProfile: no row after cascade", {
-      lastError: lastError?.message ?? null,
-      code: lastError?.code ?? null,
+      lastError: null,
+      code: null,
     });
-    return null;
+    return profileLoad(null, false, "confirmed_missing");
   }
 
   if (import.meta.env.DEV) {
@@ -207,14 +280,14 @@ async function fetchProfileCore(
       });
     }
     console.warn("[AuthContext] fetchProfile: unexpected profile row shape");
-    return null;
+    return profileLoad(null, false);
   }
 
   const normalized =
     normalizeProfileRowCanonicalPhotos(data as Record<string, unknown>, supabase) ??
     (data as Record<string, unknown>);
 
-  return profileRowToProfile(normalized as AppProfile);
+  return profileLoad(profileRowToProfile(normalized as AppProfile), false);
 }
 
 async function enrichProfileOptionalFields(userId: string, base: Profile): Promise<Profile> {
@@ -247,37 +320,47 @@ async function enrichProfileOptionalFields(userId: string, base: Profile): Promi
   }
 }
 
-async function fetchProfileFastWithTimeout(userId: string): Promise<Profile | null> {
+async function fetchProfileFastWithTimeout(userId: string): Promise<ProfileLoad> {
+  let timedOut = false;
   const raced = await Promise.race([
-    fetchProfileCore(userId, PROFILE_LOAD_TIERS_FAST_AUTH, "[AuthContext] fetchProfile fast"),
-    new Promise<null>((resolve) => {
-      window.setTimeout(() => resolve(null), PROFILE_FETCH_FAST_MS);
+    fetchProfileCore(
+      userId,
+      PROFILE_LOAD_TIERS_FAST_AUTH,
+      "[AuthContext] fetchProfile fast",
+      () => timedOut,
+    ),
+    new Promise<ProfileLoad>((resolve) => {
+      window.setTimeout(() => {
+        timedOut = true;
+        resolve(profileLoad(null, false, "read_failed"));
+      }, PROFILE_FETCH_FAST_MS);
     }),
   ]);
   return raced;
 }
 
-async function fetchProfileFastWithRetry(userId: string): Promise<Profile | null> {
-  let lastErr: unknown = null;
+async function fetchProfileFastWithRetry(userId: string): Promise<ProfileLoad> {
+  let last = profileLoad(null, false, "read_failed");
   for (let attempt = 1; attempt <= AUTH_PROFILE_FETCH_MAX_ATTEMPTS; attempt++) {
     try {
-      const row = await fetchProfileFastWithTimeout(userId);
-      if (row?.id) return row;
-    } catch (e) {
-      lastErr = e;
-      if (!isRetryableNetworkError(e) || attempt >= AUTH_PROFILE_FETCH_MAX_ATTEMPTS) {
-        throw e;
+      last = await fetchProfileFastWithTimeout(userId);
+      if (last.profile?.id || last.deletionHold || last.availability === "confirmed_missing") {
+        return last;
       }
-      console.warn("[AuthContext] profile fetch retry", { attempt, userId: userId.slice(0, 8) });
-      await new Promise((r) => window.setTimeout(r, 600));
-      continue;
+    } catch (e) {
+      last = profileLoad(null, false, "read_failed");
+      console.warn("[AuthContext] profile fetch retry", {
+        attempt,
+        userId: userId.slice(0, 8),
+        retryable: isRetryableNetworkError(e),
+      });
     }
-    if (attempt < AUTH_PROFILE_FETCH_MAX_ATTEMPTS) {
-      await new Promise((r) => window.setTimeout(r, 400));
+    if (last.availability !== "read_failed" || attempt >= AUTH_PROFILE_FETCH_MAX_ATTEMPTS) {
+      return last;
     }
+    await new Promise((r) => window.setTimeout(r, 400));
   }
-  if (lastErr) throw lastErr;
-  return null;
+  return last;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -302,6 +385,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef<Session | null>(null);
   const signOutInFlightRef = useRef(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [accountDeletionHold, setAccountDeletionHold] = useState(false);
+  const [profileReadFailed, setProfileReadFailed] = useState(false);
 
   useEffect(() => {
     console.log("[AuthContext] global loading", isLoading ? "start" : "end");
@@ -326,13 +411,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     fetchProfileInFlightRef.current = true;
     const gen = ++profileLoadGenRef.current;
+    setProfileReadFailed(false);
+    setProfileLoadError(null);
     setProfileBootstrapSettled(false);
     setIsProfileLoading(false);
 
     void (async () => {
       try {
-        const fast = await fetchProfileFastWithRetry(userId);
+        const loaded = await fetchProfileFastWithRetry(userId);
         if (gen !== profileLoadGenRef.current) return;
+        setAccountDeletionHold(loaded.deletionHold);
+        const fast = loaded.profile;
+        const keepCachedProfile = profileRef.current?.id === userId;
+        const readFailed = loaded.availability === "read_failed" && !fast?.id && !keepCachedProfile;
+        setProfileReadFailed(readFailed);
+        setProfileLoadError(readFailed ? "profile_read_failed" : null);
+        if (loaded.deletionHold) {
+          setProfile(null);
+          lastLoadedUserIdRef.current = null;
+        }
 
         if (fast?.id) {
           setProfileLoadError(null);
@@ -370,6 +467,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         console.warn("[AuthContext] profile load error", e);
+        if (gen === profileLoadGenRef.current && profileRef.current?.id !== userId) {
+          setProfileReadFailed(true);
+          setProfileLoadError("profile_read_failed");
+        }
       } finally {
         fetchProfileInFlightRef.current = false;
         setProfileBootstrapSettled(true);
@@ -410,10 +511,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
     fetchProfileInFlightRef.current = true;
+    setProfileReadFailed(false);
+    setProfileLoadError(null);
     setProfileBootstrapSettled(false);
     setIsProfileLoading(true);
     try {
-      const p = await fetchProfileFastWithTimeout(user.id);
+      const loaded = await fetchProfileFastWithTimeout(user.id);
+      setAccountDeletionHold(loaded.deletionHold);
+      const p = loaded.profile;
+      const keepCachedProfile = profileRef.current?.id === user.id;
+      const readFailed = loaded.availability === "read_failed" && !p?.id && !keepCachedProfile;
+      setProfileReadFailed(readFailed);
+      setProfileLoadError(readFailed ? "profile_read_failed" : null);
+      if (loaded.deletionHold) {
+        setProfile(null);
+        lastLoadedUserIdRef.current = null;
+      }
       if (p?.id) {
         lastLoadedUserIdRef.current = p.id;
       }
@@ -437,6 +550,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return p;
     } catch (e) {
       console.warn("[AuthContext] refetchProfile error", e);
+      if (profileRef.current?.id !== user.id) {
+        setProfileReadFailed(true);
+        setProfileLoadError("profile_read_failed");
+      }
       throw e;
     } finally {
       fetchProfileInFlightRef.current = false;
@@ -490,6 +607,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setSession(null);
       setProfile(null);
+      setAccountDeletionHold(false);
+      setProfileReadFailed(false);
       setIsProfileLoading(false);
       setProfileBootstrapSettled(false);
       setIsLoading(false);
@@ -515,6 +634,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsSigningOut(false);
     }
   }, [navigate]);
+
+  const finishDeletedAccountSession = useCallback(async (): Promise<{ storageCleared: boolean }> => {
+    signOutInFlightRef.current = true;
+    setIsSigningOut(true);
+    try {
+      await supabase.auth.stopAutoRefresh();
+    } catch {
+      /* ignore */
+    }
+    profileLoadGenRef.current += 1;
+    fetchProfileInFlightRef.current = false;
+    lastLoadedUserIdRef.current = null;
+    onMovePhotoAuthSessionChange(null, sessionRef.current?.user?.id ?? null, "signOut");
+    flushSync(() => {
+      setUser(null);
+      setSession(null);
+      setProfile(null);
+      setAccountDeletionHold(false);
+      setProfileReadFailed(false);
+      setIsProfileLoading(false);
+      setProfileBootstrapSettled(true);
+      setIsLoading(false);
+      setIsAuthInitialized(true);
+      setError(null);
+    });
+    clearAllOAuthSessionLocks();
+    try {
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+      if (signOutError) {
+        console.error("[accountDeletion] local signOut error", signOutError);
+      }
+    } catch (error) {
+      console.error("[accountDeletion] local signOut threw", error);
+    }
+    const storageCleared = await clearPersistedAuthSession();
+    signOutInFlightRef.current = false;
+    setIsSigningOut(false);
+    return { storageCleared };
+  }, []);
 
   const retryProfileLoad = useCallback(() => {
     const uid = sessionRef.current?.user?.id;
@@ -672,6 +830,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSession(null);
           setUser(null);
           setProfile(null);
+          setAccountDeletionHold(false);
+      setProfileReadFailed(false);
           setIsProfileLoading(false);
           setError(null);
         });
@@ -730,6 +890,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       lastLoadedUserIdRef.current = null;
       setIsProfileLoading(false);
       setProfile(null);
+      setProfileReadFailed(false);
+      setProfileLoadError(null);
       return;
     }
 
@@ -836,6 +998,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     syncAuthSession,
     isSigningOut,
     signOut,
+    finishDeletedAccountSession,
+    accountDeletionHold,
+    profileReadFailed,
     retryProfileLoad,
     profileLoadError,
   };

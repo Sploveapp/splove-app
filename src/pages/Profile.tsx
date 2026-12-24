@@ -23,9 +23,14 @@ import {
 } from "../constants/theme";
 import { supabase } from "../lib/supabase";
 import { getCurrentPositionCoords } from "../utils/geolocation";
-import { forwardGeocodeFirst, reverseGeocodeCity } from "../lib/geocoding";
-import { formatCityDisplay, normalizePrimaryLocalityLabel } from "../lib/formatCityDisplay";
-import { updateProfileLocation } from "../lib/profileLocation";
+import {
+  formatCitySuggestionListLabel,
+  reverseGeocodeCity,
+  searchCitiesApprox,
+  type CitySearchSuggestion,
+} from "../lib/geocoding";
+import { formatCityDisplay } from "../lib/formatCityDisplay";
+import { resolveProfileLocationSave, updateProfileLocation } from "../lib/profileLocation";
 import { dismissKeyboardAndBlurInputs } from "../lib/dismissKeyboardFocus";
 import { IconProfileAvatarPlaceholder, IconSignOut } from "../components/ui/Icon";
 
@@ -76,6 +81,7 @@ import {
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
 } from "../constants/appBottomNavLayout";
 import { MeetingAgeRangePreferencesPanel } from "../components/MeetingAgeRangePreferencesPanel";
+import { ProfileMoveVisibilitySection } from "../components/profile/ProfileMoveVisibilitySection";
 import { normalizeDiscoveryRadiusKm } from "../constants/discoverGeo";
 import { normalizePreferredAgeRange } from "../lib/profileAge";
 import { sportPictogramForSlug } from "../lib/onboardingSportsQuickPick";
@@ -660,6 +666,8 @@ export default function Profile() {
   const [locRadius, setLocRadius] = useState("");
   const [locSaving, setLocSaving] = useState(false);
   const [locMessage, setLocMessage] = useState<string | null>(null);
+  const [locSuggestions, setLocSuggestions] = useState<CitySearchSuggestion[]>([]);
+  const [locConfirmed, setLocConfirmed] = useState<CitySearchSuggestion | null>(null);
   const [geoLoading, setGeoLoading] = useState(false);
   const [phraseDraft, setPhraseDraft] = useState("");
   const [phraseSaving, setPhraseSaving] = useState(false);
@@ -745,9 +753,37 @@ export default function Profile() {
     if (!profile) return;
     const pr = profile as Record<string, unknown>;
     setLocCity(typeof pr.city === "string" ? formatCityDisplay(pr.city) || pr.city.trim() : "");
+    setLocConfirmed(null);
+    setLocSuggestions([]);
     const normalizedR = normalizeDiscoveryRadiusKm(pr.discovery_radius_km);
     setLocRadius(String(normalizedR ?? 25));
   }, [profile]);
+
+  useEffect(() => {
+    const q = locCity.trim();
+    const savedField = profile ? (profile as Record<string, unknown>).city : null;
+    const savedRaw = typeof savedField === "string" ? savedField : "";
+    const saved = formatCityDisplay(savedRaw) || savedRaw.trim();
+    const confirmedName = (locConfirmed?.locality && locConfirmed.locality.trim()) || "";
+    if (
+      q.length < 2 ||
+      q === saved ||
+      (confirmedName.length > 0 && confirmedName === q)
+    ) {
+      setLocSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void searchCitiesApprox(q, language).then((rows) => {
+        if (!cancelled) setLocSuggestions(rows);
+      });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [language, locCity, locConfirmed, profile]);
 
   const preferredMeetingAgeBounds = useMemo(
     () => normalizePreferredAgeRange(profile?.preferred_age_min, profile?.preferred_age_max),
@@ -826,27 +862,26 @@ export default function Profile() {
     setLocMessage(null);
     setLocSaving(true);
     try {
-      const radiusFinal = normalizeDiscoveryRadiusKm(Number(locRadius)) ?? 25;
       const pr = profile as Record<string, unknown>;
-      let lat = typeof pr.latitude === "number" && Number.isFinite(pr.latitude) ? pr.latitude : null;
-      let lng = typeof pr.longitude === "number" && Number.isFinite(pr.longitude) ? pr.longitude : null;
-      const cityTrim = locCity.trim();
-      const cityQuery = normalizePrimaryLocalityLabel(cityTrim) || cityTrim;
-      if (cityTrim.length >= 2 && (lat == null || lng == null)) {
-        const resolved = await forwardGeocodeFirst(cityQuery);
-        if (!resolved) {
-          setLocMessage(t("location_city_pick_list_prompt"));
-          return;
-        }
-        lat = resolved.lat;
-        lng = resolved.lng;
-      }
-      const { error } = await updateProfileLocation(supabase, user.id, {
-        city: cityTrim || null,
-        latitude: lat,
-        longitude: lng,
-        discovery_radius_km: radiusFinal,
+      const decision = resolveProfileLocationSave({
+        typedCity: locCity,
+        savedCity: typeof pr.city === "string" ? pr.city : null,
+        savedLatitude: pr.latitude,
+        savedLongitude: pr.longitude,
+        radiusKm: Number(locRadius),
+        confirmed: locConfirmed
+          ? {
+              city: (locConfirmed.locality && locConfirmed.locality.trim()) || locCity,
+              latitude: locConfirmed.lat,
+              longitude: locConfirmed.lng,
+            }
+          : null,
       });
+      if (!decision.ok) {
+        setLocMessage(t("location_city_pick_list_prompt"));
+        return;
+      }
+      const { error } = await updateProfileLocation(supabase, user.id, decision.patch);
       if (error) {
         setLocMessage(error.message || t("action_impossible"));
         return;
@@ -874,10 +909,13 @@ export default function Profile() {
       const cityLabel = await reverseGeocodeCity(c.lat, c.lng);
       const resolvedCity = (cityLabel ?? locCity.trim()) || null;
       const { error } = await updateProfileLocation(supabase, user.id, {
-        city: resolvedCity,
-        latitude: c.lat,
-        longitude: c.lng,
         discovery_radius_km: radiusFinal,
+        coordinates: {
+          city: resolvedCity ?? locCity.trim(),
+          latitude: c.lat,
+          longitude: c.lng,
+          source: "device",
+        },
       });
       if (error) {
         setLocMessage(error.message || t("action_impossible"));
@@ -886,6 +924,8 @@ export default function Profile() {
       if (resolvedCity) {
         setLocCity(formatCityDisplay(resolvedCity) || resolvedCity);
       }
+      setLocConfirmed(null);
+      setLocSuggestions([]);
       await refetchProfile();
       await syncProfileForScreen();
       requestAnimationFrame(() => {
@@ -1690,6 +1730,10 @@ export default function Profile() {
           {/* Disabled temporarily: active meeting mode caused profile reload loop — whole "Mode rencontre active" card (title, description, toggle, countdown, error). */}
 
           {user?.id ? (
+            <ProfileMoveVisibilitySection userId={user.id} />
+          ) : null}
+
+          {user?.id ? (
             <MeetingAgeRangePreferencesPanel
               userId={user.id}
               revisionKey={meetingAgePrefsRevisionKey}
@@ -1740,6 +1784,17 @@ export default function Profile() {
             >
               {t("location_profile_hint")}
             </p>
+            <p
+              style={{
+                margin: "0 0 14px 0",
+                fontSize: "13px",
+                fontWeight: 500,
+                color: APP_TEXT_MUTED,
+                lineHeight: 1.45,
+              }}
+            >
+              {t("onboarding_manual_city_notice")}
+            </p>
             <label
               style={{
                 display: "block",
@@ -1757,13 +1812,14 @@ export default function Profile() {
               value={locCity}
               onChange={(e) => {
                 setLocCity(e.target.value);
+                setLocConfirmed(null);
                 setLocMessage(null);
               }}
               placeholder={t("city_example")}
               autoComplete="address-level2"
               style={{
                 width: "100%",
-                marginBottom: "14px",
+                marginBottom: locSuggestions.length > 0 ? "8px" : "14px",
                 padding: "10px 12px",
                 borderRadius: "12px",
                 border: "1px solid #2A2A2E",
@@ -1773,6 +1829,51 @@ export default function Profile() {
                 boxSizing: "border-box",
               }}
             />
+            {locSuggestions.length > 0 ? (
+              <ul
+                style={{
+                  margin: "0 0 14px 0",
+                  padding: 0,
+                  listStyle: "none",
+                  borderRadius: "12px",
+                  border: "1px solid #2A2A2E",
+                  background: APP_CARD,
+                  maxHeight: "160px",
+                  overflowY: "auto",
+                }}
+              >
+                {locSuggestions.map((sug, sugIdx) => (
+                  <li key={`${sug.lat}-${sug.lng}-${String(sug.country ?? "")}-${sugIdx}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const short =
+                          (sug.locality && sug.locality.trim()) ||
+                          formatCityDisplay(sug.label) ||
+                          sug.label;
+                        setLocCity(short);
+                        setLocConfirmed(sug);
+                        setLocSuggestions([]);
+                        setLocMessage(null);
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        border: "none",
+                        background: "transparent",
+                        color: APP_TEXT,
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        textAlign: "left",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {formatCitySuggestionListLabel(locSuggestions, sugIdx)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <label
               style={{
                 display: "block",

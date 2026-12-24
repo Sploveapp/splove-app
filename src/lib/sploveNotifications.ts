@@ -3,10 +3,10 @@ import {
   type InAppNotificationRow,
 } from "../services/inAppNotifications.service";
 import {
-  SPLOVE_PLAY_META,
+  formatLockedPlaySentNotificationLine,
   formatPlaySentNotificationLine,
-  resolveSplovePlayType,
 } from "./splovePlay";
+import { PLAY_SENT_NOTIFICATION_EMOJI } from "./playSentNotificationOpen";
 
 export type SploveNotificationPayload = {
   route?: string;
@@ -31,6 +31,7 @@ const SOCIAL_KINDS = new Set([
   "new_match",
   "new_message",
   "play_sent",
+  "coup_franc_received",
   "activity_proposed",
   "activity_accepted",
   "activity_counter",
@@ -101,6 +102,8 @@ export function resolveNotificationRoute(
       return payload.conversation_id ? `/match/${payload.conversation_id}` : "/messages";
     case "new_message":
       return payload.conversation_id ? `/chat/${payload.conversation_id}` : "/messages";
+    case "coup_franc_received":
+      return payload.route?.trim() || "/second-chances";
     case "activity_proposed":
     case "activity_counter":
       if (payload.conversation_id) return `/chat/${payload.conversation_id}`;
@@ -126,13 +129,24 @@ export type NotificationPresentation = {
   actorAvatarUrl: string | null;
   /** Si true, n’affiche pas l’emoji en préfixe de ligne (déjà dans `line`). */
   omitLineEmoji?: boolean;
+  /**
+   * Destinataire sans Play ni SPLove+ : photo de l’expéditeur, même rendu que les Likes.
+   * Sans photo, l’avatar SPLove par défaut remplace le pictogramme.
+   */
+  useLikeSenderPhoto?: boolean;
+};
+
+export type PresentNotificationOptions = {
+  /** Masque l’intention Play (texte et pictogramme) pour un destinataire non abonné. */
+  maskPlayIntention?: boolean;
 };
 
 const KIND_EMOJI: Record<string, string> = {
   new_like: "💛",
-  play_sent: "❤️",
+  play_sent: "👀",
   new_match: "❤️",
   new_message: "💬",
+  coup_franc_received: "⚽",
   activity_proposed: "⛰️",
   activity_accepted: "🎯",
   activity_counter: "🔄",
@@ -146,7 +160,8 @@ const KIND_EMOJI: Record<string, string> = {
 
 export function presentNotification(
   row: InAppNotificationRow,
-  t: (key: string) => string,
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  options?: PresentNotificationOptions,
 ): NotificationPresentation {
   const payload = parseNotificationPayload(row.payload);
   const route = resolveNotificationRoute(row.kind, payload);
@@ -156,11 +171,26 @@ export function presentNotification(
     payload.place?.trim() || payload.location?.trim() || t("place_to_define");
 
   if (row.kind === "play_sent") {
-    const play = resolveSplovePlayType(payload.play_type);
-    const meta = SPLOVE_PLAY_META[play];
+    const maskPlayIntention = options?.maskPlayIntention === true;
     return {
-      emoji: meta.emoji,
-      line: formatPlaySentNotificationLine(t, play, name),
+      emoji: PLAY_SENT_NOTIFICATION_EMOJI,
+      line: maskPlayIntention
+        ? formatLockedPlaySentNotificationLine(t, name)
+        : formatPlaySentNotificationLine(t, name),
+      subtitle: null,
+      route,
+      isSocial: true,
+      actorId: payload.actor_id ?? null,
+      actorAvatarUrl: payload.actor_avatar?.trim() || null,
+      omitLineEmoji: true,
+      useLikeSenderPhoto: maskPlayIntention,
+    };
+  }
+
+  if (row.kind === "coup_franc_received") {
+    return {
+      emoji: "⚽",
+      line: applyTemplate(t("coup_franc.notif_received"), { name }),
       subtitle: null,
       route,
       isSocial: true,
@@ -193,6 +223,30 @@ export function presentNotification(
     isSocial: false,
     actorId: payload.actor_id ?? null,
     actorAvatarUrl: payload.actor_avatar?.trim() || null,
+  };
+}
+
+/**
+ * Complète la photo d’un Play déjà stocké sans `actor_avatar`
+ * (notifications existantes et futures créées sans portrait).
+ */
+export function withPlaySentActorAvatar(
+  row: InAppNotificationRow,
+  avatarByActorId: Readonly<Record<string, string>>,
+): InAppNotificationRow {
+  if (row.kind !== "play_sent") return row;
+  const payload = parseNotificationPayload(row.payload);
+  if (payload.actor_avatar?.trim()) return row;
+  const actorId = payload.actor_id?.trim();
+  const avatar = actorId ? avatarByActorId[actorId]?.trim() : "";
+  if (!avatar) return row;
+  const base =
+    row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+      ? row.payload
+      : {};
+  return {
+    ...row,
+    payload: { ...base, actor_avatar: avatar },
   };
 }
 

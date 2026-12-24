@@ -1,3 +1,4 @@
+import { buildMoveGalleryPhotoRefs } from "./moveProfileGalleryRefs";
 import { supabase } from "./supabase";
 import { buildIosCapacitorImageFetchUrlCandidates } from "./profilePhotoIosDisplayUrls";
 import { normalizeProfilePhotoStoredRef } from "./profilePhotoUpload";
@@ -532,7 +533,7 @@ export async function ensureMoveProfilePhotoDisplay(
   }
 }
 
-/** Précharge les photos portrait des profils Move (pile + cartes suivantes). */
+/** Précharge les photos galerie Move (pile + cartes suivantes). */
 export function prefetchMoveProfilePhotos(
   profiles: Array<{ id?: string | null } & ProfilePhotoUrlFields>,
   options: { start?: number; count?: number } = {},
@@ -540,14 +541,19 @@ export function prefetchMoveProfilePhotos(
   const { start = 0, count = 10 } = options;
 
   for (const profile of profiles.slice(start, start + count)) {
-    const ref = pickPortraitFirstProfilePhotoStoredRef(profile);
-    if (!ref) continue;
-    if (getMoveProfilePhotoDisplaySync(ref, profile.id ?? null)) continue;
-    void ensureMoveProfilePhotoDisplay(ref, {
-      profileId: profile.id ?? null,
-      prefetch: true,
-      logSource: "move.prefetch",
-    });
+    const { refs } = buildMoveGalleryPhotoRefs(profile);
+    const toPrefetch =
+      refs.length > 0
+        ? refs
+        : [pickPortraitFirstProfilePhotoStoredRef(profile)].filter((r): r is string => Boolean(r));
+    for (const ref of toPrefetch) {
+      if (getMoveProfilePhotoDisplaySync(ref, profile.id ?? null)) continue;
+      void ensureMoveProfilePhotoDisplay(ref, {
+        profileId: profile.id ?? null,
+        prefetch: true,
+        logSource: "move.prefetch",
+      });
+    }
   }
 }
 

@@ -1,6 +1,8 @@
+import { useAppleUndoPurchaseStatus } from "../lib/appleUndoPurchaseStatus";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { APP_BG } from "../constants/theme";
+import { useLegalNotice } from "../contexts/LegalNoticeContext";
 import { GlobalHeader } from "./GlobalHeader";
 import { SPLoveBottomNav } from "./navigation/SPLoveBottomNav";
 import { DiscoverUndoNavProvider } from "../contexts/DiscoverUndoNavContext";
@@ -13,53 +15,84 @@ import {
 } from "../constants";
 import { fetchActivityProposalsPendingActionCount } from "../lib/activityProposalPendingAction";
 import { CHAT_MESSAGES_TABLE, supabase } from "../lib/supabase";
-import { fetchBlockedRelatedUserIds } from "../services/blocks.service";
 import { deferSecondaryWork } from "../lib/deferSecondaryWork";
+import { withBadgeRefreshTimeout } from "../lib/safeBadgeRefresh";
 import { runPostLoginOptionalBatch } from "../lib/postLoginPerf";
 import {
-  countUnreadInAppNotifications,
+  ensureNewMessageBellNotification,
   pulseInAppNotifications,
   refreshInAppNotificationBadge,
 } from "../services/inAppNotifications.service";
+import { useGlobalUnreadMessagesCount } from "../hooks/useGlobalUnreadMessagesCount";
+import {
+  countUnreadBellSocialNotifications,
+  mergeHeaderNotificationBadgeCount,
+} from "../lib/headerNotificationBadge";
 import { syncNativeIconBadge } from "../lib/pushBadgeSync";
 import {
-  SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
+  SPLOVE_BOTTOM_NAV_PILL_HEIGHT_VAR,
+  SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
 } from "../constants/appBottomNavLayout";
-import { matchActiveMessages } from "../lib/bottomNavActiveTab";
+import { isChatConversationRoute } from "../lib/chatConversationRoute";
+import { matchActiveMove } from "../lib/bottomNavActiveTab";
 import {
-  CHAT_KEYBOARD_SHELL_EVENT,
-  isChatConversationKeyboardOpen,
-} from "../lib/chatConversationKeyboardShell";
-import { usesNativeBottomNavigation } from "../lib/nativeBottomNav";
+  usesNativeBottomNavigation,
+} from "../lib/nativeBottomNav";
+import { logMoveLayoutDiagnostics } from "../lib/moveLayoutDiagnostics";
 
 const USER_PROFILE_PATH = "/profile";
 
 export function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { needsNotice } = useLegalNotice();
   const { isProfileComplete, isProfileLoading, user } = useAuth();
-  const [inboxCount, setInboxCount] = useState(0);
+  const undoPurchase = useAppleUndoPurchaseStatus(user?.id);
+  const unreadMessagesCount = useGlobalUnreadMessagesCount(user?.id);
   const [likesCount, setLikesCount] = useState(0);
   const [inAppUnread, setInAppUnread] = useState(0);
   const [activityPendingCount, setActivityPendingCount] = useState(0);
-  const isChat = location.pathname.startsWith("/chat/");
+  const isChatConversation = isChatConversationRoute(location.pathname);
   /** Agenda autonome : pas de bandeau global ; fond clair sur tout le shell (évite l’encadrement sombre type Discover). */
   const isMesRencontres = /^\/mes-rencontres\/?$/.test(location.pathname);
+  const isOnboarding = location.pathname === "/onboarding";
 
   const pulseAppNotifications = useCallback(async () => {
     const uid = user?.id;
-    await pulseInAppNotifications(uid);
-    const n = await countUnreadInAppNotifications();
+    await withBadgeRefreshTimeout("pulse_in_app", () => pulseInAppNotifications(uid), 0);
+    const n = await withBadgeRefreshTimeout(
+      "bell_social",
+      () => countUnreadBellSocialNotifications(),
+      0,
+    );
     setInAppUnread(n);
     if (uid) void syncNativeIconBadge(uid);
   }, [user?.id]);
 
   const refreshAppNotificationBadge = useCallback(async () => {
     const uid = user?.id;
-    const n = await refreshInAppNotificationBadge(uid);
+    const n = await withBadgeRefreshTimeout(
+      "bell_social_refresh",
+      () => refreshInAppNotificationBadge(uid),
+      0,
+    );
     setInAppUnread(n);
   }, [user?.id]);
+
+  useEffect(() => {
+    console.log("BOOT_APP_LAYOUT_MOUNTED", { path: location.pathname });
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setInAppUnread(0);
+      return;
+    }
+    return deferSecondaryWork(() => {
+      void refreshAppNotificationBadge();
+    }, 2_000);
+  }, [user?.id, refreshAppNotificationBadge]);
 
   const loadLikesBadgeCount = useCallback(async () => {
     const {
@@ -83,68 +116,20 @@ export function AppLayout() {
     setActivityPendingCount(n);
   }, [user?.id]);
 
-  const loadInboxCount = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      setInboxCount(0);
-      return;
-    }
-    const blocked = await fetchBlockedRelatedUserIds();
-    const { data: matches } = await supabase
-      .from("matches")
-      .select("id, user_a, user_b")
-      .or(`user_a.eq.${user.id},user_b.eq.${user.id}`);
-    const filtered = (matches ?? []).filter((m: { user_a: string; user_b: string }) => {
-      const other = m.user_a === user.id ? m.user_b : m.user_a;
-      return !blocked.has(other);
-    });
-    const matchIds = filtered.map((m: { id: string }) => m.id);
-    if (matchIds.length === 0) {
-      setInboxCount(0);
-      return;
-    }
-    const { data: convs } = await supabase.from("conversations").select("id").in("match_id", matchIds);
-    const convIds = (convs ?? []).map((c: { id: string }) => c.id);
-    if (convIds.length === 0) {
-      setInboxCount(0);
-      return;
-    }
-    const { data: unreadRows, error } = await supabase
-      .from(CHAT_MESSAGES_TABLE)
-      .select("conversation_id")
-      .in("conversation_id", convIds)
-      .neq("sender_id", user.id)
-      .is("read_at", null);
-    if (error) {
-      console.warn("[AppLayout] inbox unread query", error);
-      setInboxCount(0);
-      return;
-    }
-    const distinct = new Set(
-      (unreadRows ?? []).map((r: { conversation_id: string }) => r.conversation_id),
-    );
-    setInboxCount(distinct.size);
-    if (user?.id) void syncNativeIconBadge(user.id);
-  }, [user?.id]);
-
   useEffect(() => {
     return deferSecondaryWork(() => {
-      void loadInboxCount();
       void loadLikesBadgeCount();
       void loadActivityPendingCount();
     }, 3_500);
-  }, [location.pathname, loadInboxCount, loadLikesBadgeCount, loadActivityPendingCount]);
+  }, [location.pathname, loadLikesBadgeCount, loadActivityPendingCount]);
 
   useEffect(() => {
     const onRefresh = () => {
-      void loadInboxCount();
       void loadLikesBadgeCount();
     };
     window.addEventListener(INBOX_REFRESH_EVENT, onRefresh);
     return () => window.removeEventListener(INBOX_REFRESH_EVENT, onRefresh);
-  }, [loadInboxCount, loadLikesBadgeCount]);
+  }, [loadLikesBadgeCount]);
 
   useEffect(() => {
     const onRefresh = () => {
@@ -203,47 +188,52 @@ export function AppLayout() {
     };
   }, [refreshAppNotificationBadge]);
 
+  useEffect(() => {
+    const onInboxRefresh = () => {
+      void refreshAppNotificationBadge();
+    };
+    window.addEventListener(INBOX_REFRESH_EVENT, onInboxRefresh);
+    return () => window.removeEventListener(INBOX_REFRESH_EVENT, onInboxRefresh);
+  }, [refreshAppNotificationBadge]);
+
   const inboxRealtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const notifRealtimeChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const bottomNavMeasureRef = useRef<HTMLDivElement | null>(null);
 
-  const [chatKeyboardOpen, setChatKeyboardOpen] = useState(isChatConversationKeyboardOpen);
-
   useEffect(() => {
-    const sync = () => setChatKeyboardOpen(isChatConversationKeyboardOpen());
-    window.addEventListener(CHAT_KEYBOARD_SHELL_EVENT, sync);
-    return () => window.removeEventListener(CHAT_KEYBOARD_SHELL_EVENT, sync);
-  }, []);
+    if (!isChatConversation) return;
+    document.documentElement.style.setProperty(SPLOVE_BOTTOM_NAV_HEIGHT_VAR, "0px");
+    document.documentElement.style.setProperty(SPLOVE_BOTTOM_NAV_PILL_HEIGHT_VAR, "0px");
+  }, [isChatConversation]);
 
   useEffect(() => {
     const el = bottomNavMeasureRef.current;
-    if (!el) return;
+    if (!el || isChatConversation) return;
 
     const syncNavHeight = () => {
-      if (isChat && isChatConversationKeyboardOpen()) {
-        document.documentElement.style.setProperty(SPLOVE_BOTTOM_NAV_HEIGHT_VAR, "0px");
-        return;
-      }
-      // Overlap glass réservé à Move — Messages/Chat : clearance pleine (composer jamais sous la barre).
-      const overlapPx = matchActiveMessages(location.pathname) ? 0 : 12;
-      // Hauteur mesurée du conteneur fixed (pilule + gap + safe area) − overlap éventuel.
-      const measured = Math.max(0, el.offsetHeight - overlapPx);
+      const pillEl = el.querySelector<HTMLElement>("[data-splove-bottom-nav-pill]");
+      const layoutTop = el.getBoundingClientRect().top;
+      const layoutHeight = Math.max(0, Math.round(window.innerHeight - layoutTop));
+      const pillHeight = Math.max(0, pillEl?.offsetHeight ?? 0);
       document.documentElement.style.setProperty(
         SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
-        `${measured}px`,
+        `${layoutHeight}px`,
+      );
+      document.documentElement.style.setProperty(
+        SPLOVE_BOTTOM_NAV_PILL_HEIGHT_VAR,
+        `${pillHeight}px`,
       );
     };
 
     syncNavHeight();
     const ro = new ResizeObserver(syncNavHeight);
     ro.observe(el);
-    window.addEventListener(CHAT_KEYBOARD_SHELL_EVENT, syncNavHeight);
     return () => {
       ro.disconnect();
-      window.removeEventListener(CHAT_KEYBOARD_SHELL_EVENT, syncNavHeight);
       document.documentElement.style.removeProperty(SPLOVE_BOTTOM_NAV_HEIGHT_VAR);
+      document.documentElement.style.removeProperty(SPLOVE_BOTTOM_NAV_PILL_HEIGHT_VAR);
     };
-  }, [isChat, location.pathname]);
+  }, [isChatConversation, location.pathname]);
 
   useEffect(() => {
     let cancelled = false;
@@ -252,21 +242,42 @@ export function AppLayout() {
         const {
           data: { user },
         } = await supabase.auth.getUser();
-        if (!user || cancelled) return;
+        if (!user?.id || cancelled) return;
+        const uid = user.id;
         const ch = supabase
-          .channel(`inbox-messages:${user.id}`)
+          .channel(`inbox-messages:${uid}`)
           .on(
             "postgres_changes",
             { event: "INSERT", schema: "public", table: CHAT_MESSAGES_TABLE },
-            () => {
-              void loadInboxCount();
+            (payload) => {
+              const row = payload.new as Record<string, unknown> | null | undefined;
+              const senderId = typeof row?.sender_id === "string" ? row.sender_id : "";
+              if (senderId && senderId !== uid) {
+                const messageId = typeof row?.id === "string" ? row.id : "";
+                const conversationId =
+                  typeof row?.conversation_id === "string" ? row.conversation_id : "";
+                const bodyPreview = typeof row?.body === "string" ? row.body : "";
+                const createdAt = typeof row?.created_at === "string" ? row.created_at : null;
+                if (messageId && conversationId) {
+                  void ensureNewMessageBellNotification({
+                    recipientUserId: uid,
+                    messageId,
+                    conversationId,
+                    senderId,
+                    createdAt,
+                    bodyPreview,
+                  });
+                }
+                window.dispatchEvent(new CustomEvent(INBOX_REFRESH_EVENT));
+                void refreshAppNotificationBadge();
+              }
             },
           )
           .on(
             "postgres_changes",
             { event: "UPDATE", schema: "public", table: CHAT_MESSAGES_TABLE },
             () => {
-              void loadInboxCount();
+              window.dispatchEvent(new CustomEvent(INBOX_REFRESH_EVENT));
             },
           )
           .subscribe();
@@ -285,7 +296,7 @@ export function AppLayout() {
       inboxRealtimeChannelRef.current = null;
       if (ch) void supabase.removeChannel(ch);
     };
-  }, [loadInboxCount]);
+  }, [refreshAppNotificationBadge]);
 
   useEffect(() => {
     let cancelled = false;
@@ -306,7 +317,16 @@ export function AppLayout() {
               table: "in_app_notifications",
               filter: `user_id=eq.${user.id}`,
             },
-            () => {
+            (payload) => {
+              const row = payload.new as Record<string, unknown> | null | undefined;
+              if (row?.kind === "new_message") {
+                const pl = row.payload as Record<string, unknown> | null | undefined;
+                console.log("[MESSAGE_NOTIFICATION_REALTIME_RECEIVED]", {
+                  notificationId: row.id ?? null,
+                  conversationId: pl?.conversation_id ?? null,
+                  messageId: pl?.message_id ?? null,
+                });
+              }
               void pulseAppNotifications();
             },
           )
@@ -331,7 +351,23 @@ export function AppLayout() {
 
   const shellBg = isMesRencontres ? "#F4F6F8" : APP_BG;
   const nativeBottomNav = usesNativeBottomNavigation();
-  const hideWebBottomNav = isChat && chatKeyboardOpen;
+  const legalNoticeHold = needsNotice;
+  /** Move/Discover — colonne structurée (main + barre), sans overlay fixed sur le contenu. */
+  const isMoveLayout =
+    matchActiveMove(location.pathname) && !isChatConversation && !legalNoticeHold;
+  /** iOS : WebView redimensionnée par Swift VStack — jamais de barre React ni slot duplicate. */
+  const showWebBottomNav = !nativeBottomNav && !legalNoticeHold && !isChatConversation;
+  const shellClassName = [
+    "splove-app-shell",
+    isMoveLayout ? "splove-app-shell--move-layout" : "",
+    isMoveLayout && nativeBottomNav ? "splove-app-shell--native-move" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const headerNotificationCount = mergeHeaderNotificationBadgeCount(
+    inAppUnread,
+    unreadMessagesCount,
+  );
 
   const handleProfileTabClick = useCallback(() => {
     const currentPath = location.pathname;
@@ -348,44 +384,65 @@ export function AppLayout() {
     navigate(targetPath, { replace: leavingMeetups });
   }, [activityPendingCount, location.pathname, navigate]);
 
+  useEffect(() => {
+    if (!isMoveLayout || !nativeBottomNav) return;
+    const run = () => logMoveLayoutDiagnostics("AppLayout.move");
+    run();
+    window.addEventListener("splove-native-bottom-nav-metrics", run);
+    window.addEventListener("resize", run);
+    const t = window.setTimeout(run, 800);
+    return () => {
+      window.removeEventListener("splove-native-bottom-nav-metrics", run);
+      window.removeEventListener("resize", run);
+      window.clearTimeout(t);
+    };
+  }, [isMoveLayout, nativeBottomNav, location.pathname]);
+
   return (
     <DiscoverUndoNavProvider>
       <div
-        className="splove-app-shell"
+        className={shellClassName}
         style={
           {
             background: shellBg,
             [SPLOVE_BOTTOM_NAV_HEIGHT_VAR]: nativeBottomNav
-              ? // iOS : la safeAreaInset native réserve déjà la barre.
-                // Slack ~12px uniquement → léger scroll comme Android (overlap glass),
-                // sans doubler la clearance (sinon grand vide + bas de carte masqué).
-                "12px"
+              ? "0px"
               : SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
           } as CSSProperties
         }
       >
-        {!isChat && !isMesRencontres ? <GlobalHeader inAppUnreadCount={inAppUnread} /> : null}
+        {undoPurchase?.phase === "confirmed" && !legalNoticeHold ? (
+          <div
+            role="status"
+            className="shrink-0 border-b border-white/15 bg-[#211622] px-4 py-2 text-center text-sm text-white"
+          >
+            {undoPurchase.isFr
+              ? "Achat confirmé. Ton crédit Retour est en cours d’ajout."
+              : "Purchase confirmed. Your Rewind credit is being added."}
+          </div>
+        ) : null}
+
+        {!isChatConversation && !isMesRencontres && !legalNoticeHold ? (
+          <GlobalHeader
+            inAppUnreadCount={headerNotificationCount}
+            debugSource="AppLayout-GlobalHeader"
+          />
+        ) : null}
 
         <div
           className={
-            nativeBottomNav ? "splove-app-shell__main splove-app-shell__main--native-nav" : "splove-app-shell__main"
+            nativeBottomNav
+              ? `splove-app-shell__main splove-app-shell__main--native-nav${isChatConversation ? " splove-app-shell__main--chat" : ""}${isOnboarding ? " splove-app-shell__main--onboarding" : ""}${isMoveLayout ? " splove-app-shell__main--move-layout" : ""}`
+              : `splove-app-shell__main${isChatConversation ? " splove-app-shell__main--chat" : ""}${isOnboarding ? " splove-app-shell__main--onboarding" : ""}${isMoveLayout ? " splove-app-shell__main--move-layout" : ""}`
           }
         >
-          <Outlet />
+          {legalNoticeHold ? <div className="min-h-[50vh] bg-app-bg" aria-hidden="true" /> : <Outlet />}
         </div>
 
-        {!nativeBottomNav ? (
-          <div
-            ref={bottomNavMeasureRef}
-            className="splove-app-shell__bottom-nav transition-[opacity,transform] duration-200 ease-out"
-            style={{
-              opacity: hideWebBottomNav ? 0 : 1,
-              transform: hideWebBottomNav ? "translateY(calc(100% + 8px))" : "translateY(0)",
-              pointerEvents: hideWebBottomNav ? "none" : undefined,
-            }}
-          >
+        {showWebBottomNav ? (
+          <div ref={bottomNavMeasureRef} className="splove-app-shell__bottom-nav">
             <SPLoveBottomNav
-              unreadMessagesCount={inboxCount}
+              unreadMessagesCount={unreadMessagesCount}
               likesCount={likesCount}
               profileNeedsAction={!isProfileLoading && !isProfileComplete}
               activityProposalsNeedAction={activityPendingCount > 0}

@@ -24,6 +24,8 @@ const PHOTO_FAN_ANGLES_DEG = [-160, -127, -90, -50] as const;
 const PHOTO_FAN_RADIUS_PX = 70;
 
 const POP_MS = 130;
+/** iOS : ignorer le relâchement du tap d’ouverture sur le bouton Play. */
+const SELECTION_GUARD_MS = 320;
 
 export type SplovePlayHeartPickerProps = {
   open: boolean;
@@ -50,8 +52,10 @@ export const SplovePlayHeartPicker = memo(function SplovePlayHeartPicker({
   const fanRadius = contained ? PHOTO_FAN_RADIUS_PX : LIKE_FAN_RADIUS_PX;
 
   const [anchorCenter, setAnchorCenter] = useState<{ x: number; y: number } | null>(null);
+  const [selectionReady, setSelectionReady] = useState(false);
   const [popping, setPopping] = useState<SplovePlayType | null>(null);
   const popTimerRef = useRef<number | null>(null);
+  const selectionGuardTimerRef = useRef<number | null>(null);
   const pendingPlayRef = useRef<SplovePlayType | null>(null);
 
   const measureAnchor = useCallback(() => {
@@ -89,21 +93,43 @@ export const SplovePlayHeartPicker = memo(function SplovePlayHeartPicker({
 
   useEffect(() => {
     if (!open) {
+      setSelectionReady(false);
       setPopping(null);
       pendingPlayRef.current = null;
+      if (selectionGuardTimerRef.current != null) {
+        window.clearTimeout(selectionGuardTimerRef.current);
+        selectionGuardTimerRef.current = null;
+      }
+      return;
     }
+
+    setSelectionReady(false);
+    selectionGuardTimerRef.current = window.setTimeout(() => {
+      selectionGuardTimerRef.current = null;
+      setSelectionReady(true);
+    }, SELECTION_GUARD_MS);
+
+    return () => {
+      if (selectionGuardTimerRef.current != null) {
+        window.clearTimeout(selectionGuardTimerRef.current);
+        selectionGuardTimerRef.current = null;
+      }
+    };
   }, [open]);
 
   useEffect(
     () => () => {
       if (popTimerRef.current != null) window.clearTimeout(popTimerRef.current);
+      if (selectionGuardTimerRef.current != null) {
+        window.clearTimeout(selectionGuardTimerRef.current);
+      }
     },
     [],
   );
 
   const handlePick = useCallback(
     (play: SplovePlayType) => {
-      if (disabled || popping) return;
+      if (disabled || popping || !selectionReady) return;
 
       if (popTimerRef.current != null) {
         window.clearTimeout(popTimerRef.current);
@@ -121,7 +147,7 @@ export const SplovePlayHeartPicker = memo(function SplovePlayHeartPicker({
         if (selected) onSelect(selected);
       }, POP_MS);
     },
-    [disabled, onSelect, popping],
+    [disabled, onSelect, popping, selectionReady],
   );
 
   if (typeof document === "undefined" || !open || !anchorCenter) return null;
@@ -178,16 +204,16 @@ export const SplovePlayHeartPicker = memo(function SplovePlayHeartPicker({
                   key={play}
                   type="button"
                   data-play-type={play}
-                  disabled={disabled || popping != null}
-                  initial={{ x: 0, y: 0, opacity: 0, scale: 0.12 }}
+                  disabled={disabled || popping != null || !selectionReady}
+                  initial={{ x, y, opacity: 0, scale: 0.12 }}
                   animate={
                     isPopping
                       ? { x, y, opacity: 1, scale: [1, 1.2, 1] }
                       : isCollapsed
-                        ? { x: 0, y: 0, opacity: 0, scale: 0.1 }
+                        ? { x, y, opacity: 0, scale: 0.1 }
                         : { x, y, opacity: 1, scale: 1 }
                   }
-                  exit={{ x: 0, y: 0, opacity: 0, scale: 0.12 }}
+                  exit={{ x, y, opacity: 0, scale: 0.12 }}
                   transition={
                     isPopping
                       ? { scale: { duration: POP_MS / 1000, ease: [0.34, 1.45, 0.64, 1] } }
@@ -203,14 +229,10 @@ export const SplovePlayHeartPicker = memo(function SplovePlayHeartPicker({
                     e.preventDefault();
                     e.stopPropagation();
                   }}
-                  onPointerUp={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handlePick(play);
-                  }}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    handlePick(play);
                   }}
                   className="pointer-events-auto absolute flex h-11 w-11 items-center justify-center bg-transparent text-[1.5rem] leading-none [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.42))_drop-shadow(0_0_1px_rgba(255,255,255,0.55))]"
                   style={{ marginLeft: -22, marginTop: -22 }}

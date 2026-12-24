@@ -1,7 +1,7 @@
 /**
  * Modération composer chat — contact / réseaux + sollicitations commerciales.
- * Filtre UI uniquement : un trigger SQL serveur existe déjà (`enforce_message_body_safety`)
- * mais reste plus grossier ; un contrôle serveur plus riche sera requis avant prod.
+ * Filtre UX complémentaire : le trigger SQL `enforce_message_body_safety` (migration 130)
+ * applique les mêmes garde-fous côté serveur avant INSERT.
  */
 
 import { antiExitValidator } from "./antiExitValidator";

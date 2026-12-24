@@ -1,7 +1,7 @@
 # Schéma Supabase — source de vérité
 
 > Généré par `npm run schema:check` — ne pas éditer les sections « Inventaire » à la main.
-> Dernière vérification : 2026-07-30
+> Dernière vérification : 2026-12-24
 
 ## Rôle
 
@@ -70,15 +70,15 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 - `052_activity_cancel_typing_lineage.sql`
 - `053_chat_messages_activity_proposal.sql`
 - `054_messages_read_at_mark_read_rpc.sql`
+- `0551_sync_activity_proposal_message_metadata.sql`
 - `055_profiles_discovery_geolocation.sql`
-- `055_sync_activity_proposal_message_metadata.sql`
 - `056_messages_payload_patch_rpc.sql`
 - `057_profile_location_source_and_discover_distance_rpc.sql`
 - `058_photo_moderation_system.sql`
 - `059_photo_moderation_auth_users_fk_feed_gate.sql`
 - `060_feed_profiles_include_last_active_at.sql`
-- `061_activity_proposals_mvp_chat_flow.sql`
-- `062_activity_proposals_mvp_shape.sql`
+- `061_activity_proposals_mvp_shape.sql`
+- `062_activity_proposals_mvp_chat_flow.sql`
 - `063_onboarding_completion_flags.sql`
 - `064_profiles_practice_preferences.sql`
 - `065_profiles_onboarding_sports_counters.sql`
@@ -141,16 +141,74 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 - `126_mark_all_in_app_notifications_read_repair.sql`
 - `127_ios_push_complete.sql`
 - `128_notifications_upsert_read_timestamp_fix.sql`
+- `129_coup_franc.sql`
+- `130_public_beta_security_hardening.sql`
+- `131_restore_new_message_bell_notifications.sql`
+- `132_profiles_gallery_photo_urls.sql`
+- `133_onboarding_step_progress.sql`
+- `134_profiles_gallery_photo_urls_production_repair.sql`
+- `135_profiles_legal_document_versions.sql`
+- `136_restore_like_notification_trigger.sql`
+- `137_ios_push_infrastructure_deploy.sql`
+- `138_coup_franc_entitlement.sql`
+- `139_coup_franc_request_source.sql`
+- `140_discover_feed_exclude_ghost_mode.sql`
+- `141_get_discover_feed_alive_swipe_history.sql`
+- `142_feed_profiles_refresh_height_cm.sql`
+- `143_blocks_column_drift_discover_feed.sql`
+- `144_ghost_move_visibility_toggle.sql`
+- `145_destination_travel_location.sql`
+- `146_beta_commerce_simulation_rpc.sql`
+- `147_apple_subscription_external_id.sql`
+- `148_discover_feed_effective_geo.sql`
+- `149_play_feature_entitlement.sql`
+- `150_lock_down_security_definer_views.sql`
+- `151_splove_timed_activation_and_consumable_fulfillment.sql`
+- `152_restore_second_chance_accept_rpc.sql`
+- `153_activity_proposal_response_window_24h.sql`
+- `154_suspend_public_commerce_destination_boost_priority.sql`
+- `155_lock_profile_premium_columns_and_ghost_entitlement.sql`
+- `156_revoke_client_writes_on_commerce_tables.sql`
+- `157_account_deletion_set_null_subscriptions.sql`
+- `158_account_deletion_complete.sql`
+- `159_account_deletion_storage_ops.sql`
+- `160_exclude_paused_inactive_profiles_from_move.sql`
+- `161_apple_undo_sandbox_credit.sql`
+- `162_apple_ghost_sandbox_activation.sql`
+- `163_ghost_move_visibility_window.sql`
+- `164_ghost_credit_then_window.sql`
+- `165_ghost_expiry_reminder.sql`
+- `166_fix_play_entitlements.sql`
+- `167_redact_play_type_for_unentitled.sql`
+- `168_secure_profile_photo_publication.sql`
+- `169_secure_play_entitlement_on_write.sql`
+- `170_secure_profile_completion_flags.sql`
+- `171_secure_human_photo_review.sql`
+- `172_assign_sealed_photo_owner.sql`
+- `173_grant_moderation_staff_service_select.sql`
+- `174_atomic_manual_reject_reason.sql`
 
-## Tables officielles (47)
+## Revue photo humaine (174)
+
+`public.review_profile_photo_commit` a désormais une seule signature, à 10 arguments :
+
+`p_result_id uuid, p_decision text, p_reviewed_by uuid, p_checked_storage_path text, p_publish_storage_path text, p_publish_url text, p_content_sha256 text, p_expected_status text, p_expected_url text, p_reject_reason text`
+
+L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_reason` (3 à 280 caractères) et enregistre dans la même transaction `status`, `decision_reason`, `reviewed_by` et `reviewed_at`. L'exécution reste réservée à `service_role`.
+
+## Tables officielles (56)
 
 | Table | Colonnes | Aperçu |
 | --- | --- | --- |
+| account_deletion_evidence | 6 | created_at, deleted_user_id, id, kind, payload, retain_until |
+| account_deletion_ops_events | 6 | attempts, created_at, error_code, id, kind, user_key |
+| account_deletion_requests | 9 | alerted_at, created_at, last_error, next_retry_at, status, storage_attempts, storage_removed, updated_at… |
 | activity_availability | 7 | created_at, day_of_week, end_time, id, label, profile_id, start_time |
 | activity_participant_outcomes | 6 | activity_done, activity_proposal_id, created_at, id, participant_id, sentiment |
 | activity_proposals | 21 | boost_awarded, conversation_id, counter_of, created_at, expires_at, id, location, match_id… |
 | analytics_events | 7 | created_at, event_name, id, metadata, test_name, user_id, variant |
 | blocks | 4 | blocked_id, blocker_id, created_at, id |
+| commerce_suspensions | 4 | effective_at, feature_key, suspended, updated_at |
 | conversation_messages | 5 | body, conversation_id, created_at, id, sender_id |
 | conversation_typing | 3 | conversation_id, updated_at, user_id |
 | conversation_windows | 9 | allowed_first_sender_id, conversation_id, created_at, extended_by, extended_once, match_initiator_id, updated_at, window_expires_at… |
@@ -160,9 +218,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | discover_profile_crossings | 6 | expires_at, first_seen_at, last_interaction_at, state, target_id, viewer_id |
 | discover_rewind_ledger | 3 | created_at, id, user_id |
 | discover_swipe_events | 7 | action, created_at, decision_time_ms, id, is_match, target_id, viewer_id |
-| feature_activations | 7 | created_at, expires_at, feature_type, id, metadata, started_at, user_id |
+| feature_activations | 10 | created_at, ends_at, expires_at, feature_type, id, metadata, started_at, starts_at… |
 | feature_purchases | 5 | created_at, feature_key, id, price_paid, user_id |
 | features | 8 | category, created_at, description, id, is_active, key, label, updated_at |
+| ghost_mode_expiry_reminders | 4 | created_at, dispatched, ends_at, user_id |
 | in_app_notification_jobs | 7 | anchor_at, created_at, id, job_type, processed_at, run_at, user_id |
 | in_app_notifications | 10 | created_at, dedupe_key, exempt_daily_cap, id, kind, message, payload, read… |
 | likes | 8 | created_at, from_user, heart_intent, id, liked_id, liker_id, play_type, to_user |
@@ -170,6 +229,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | meetup_proposals | 13 | created_at, expires_at, id, location, match_id, message, proposer_id, receiver_id… |
 | messages | 10 | activity_proposal_id, body, conversation_id, created_at, id, message_type, metadata, payload… |
 | moderation_staff | 1 | user_id |
+| notification_play_type_archive | 4 | archived_at, dedupe_key, notification_id, play_type |
 | photo_moderation_results | 12 | created_at, decision_reason, id, photo_slot, provider, provider_labels, reviewed_at, reviewed_by… |
 | photo_reports | 8 | comment, created_at, id, photo_slot, reason, reported_user_id, reporter_user_id, status |
 | profile_boosts | 5 | created_at, ends_at, id, profile_id, starts_at |
@@ -178,7 +238,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | profile_sports | 5 | created_at, id, level, profile_id, sport_id |
 | profile_verifications | 6 | created_at, id, profile_id, status, updated_at, verified_at |
 | profile_views | 5 | action_taken, id, viewed_at, viewed_profile_id, viewer_id |
-| profiles | 87 | accepted_privacy_at, accepted_terms_at, activity_photo_path, activity_proposals_count, available_now_until, avatar_url, beta_splove_plus_unlocked, birth_date… |
+| profiles | 100 | accepted_privacy_at, accepted_privacy_version, accepted_terms_at, accepted_terms_version, activity_photo_path, activity_proposals_count, available_now_until, avatar_url… |
 | purchases | 9 | created_at, id, metadata, platform, product_id, receipt_token, status, user_id… |
 | push_send_audit_log | 15 | admin_user_id, body, created_at, errors, id, kind, payload, push_environment… |
 | push_webhook_settings | 4 | functions_base_url, id, push_environment, webhook_secret |
@@ -186,7 +246,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | referral_conversions | 5 | created_at, id, referee_id, referral_code, referrer_id |
 | referral_events | 5 | created_at, event_name, id, payload, user_id |
 | reports | 6 | created_at, details, id, reason, reported_id, reporter_id |
-| second_chance_requests | 10 | created_at, id, message, recipient_id, responded_at, result_conversation_id, result_match_id, sender_id… |
+| second_chance_requests | 13 | converted_to_match_at, created_at, id, message, read_at, recipient_id, request_source, responded_at… |
+| splove_apple_consumable_fulfillments | 5 | created_at, original_transaction_id, product_id, transaction_id, user_id |
+| splove_apple_ghost_sandbox_transactions | 3 | created_at, transaction_id, user_id |
+| splove_apple_undo_sandbox_transactions | 1 | transaction_id |
 | sports | 12 | active, category, created_at, id, is_date_friendly, is_niche, is_quick_date, label… |
 | subscriptions | 10 | created_at, ends_at, external_id, id, plan, profile_id, provider, started_at… |
 | user_availability | 8 | created_at, day_of_week, end_time, id, label, start_time, updated_at, user_id |
@@ -196,6 +259,18 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 <details>
 <summary>Colonnes complètes par table</summary>
+
+### account_deletion_evidence
+
+`created_at`, `deleted_user_id`, `id`, `kind`, `payload`, `retain_until`
+
+### account_deletion_ops_events
+
+`attempts`, `created_at`, `error_code`, `id`, `kind`, `user_key`
+
+### account_deletion_requests
+
+`alerted_at`, `created_at`, `last_error`, `next_retry_at`, `status`, `storage_attempts`, `storage_removed`, `updated_at`, `user_id`
 
 ### activity_availability
 
@@ -216,6 +291,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 ### blocks
 
 `blocked_id`, `blocker_id`, `created_at`, `id`
+
+### commerce_suspensions
+
+`effective_at`, `feature_key`, `suspended`, `updated_at`
 
 ### conversation_messages
 
@@ -255,7 +334,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 ### feature_activations
 
-`created_at`, `expires_at`, `feature_type`, `id`, `metadata`, `started_at`, `user_id`
+`created_at`, `ends_at`, `expires_at`, `feature_type`, `id`, `metadata`, `started_at`, `starts_at`, `status`, `user_id`
 
 ### feature_purchases
 
@@ -264,6 +343,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 ### features
 
 `category`, `created_at`, `description`, `id`, `is_active`, `key`, `label`, `updated_at`
+
+### ghost_mode_expiry_reminders
+
+`created_at`, `dispatched`, `ends_at`, `user_id`
 
 ### in_app_notification_jobs
 
@@ -292,6 +375,10 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 ### moderation_staff
 
 `user_id`
+
+### notification_play_type_archive
+
+`archived_at`, `dedupe_key`, `notification_id`, `play_type`
 
 ### photo_moderation_results
 
@@ -327,7 +414,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 ### profiles
 
-`accepted_privacy_at`, `accepted_terms_at`, `activity_photo_path`, `activity_proposals_count`, `available_now_until`, `avatar_url`, `beta_splove_plus_unlocked`, `birth_date`, `body_photo_status`, `body_rejection_code`, `boost_credits`, `boost_score`, `city`, `created_at`, `discovery_radius_km`, `first_name`, `fullbody_path`, `fullbody_url`, `gender`, `has_children`, `height_cm`, `id`, `identity_verified`, `intent`, `is_active`, `is_active_mode`, `is_paused`, `is_photo_verified`, `is_seed_demo`, `is_under_review`, `language`, `last_active_at`, `last_reply_at`, `latitude`, `location_source`, `location_updated_at`, `longitude`, `looking_for`, `main_photo_url`, `meet_pref`, `meet_vibe`, `messages_count`, `moderation_strikes_count`, `needs_adapted_activities`, `onboarding_completed`, `onboarding_done`, `onboarding_sports_count`, `onboarding_sports_with_level_count`, `onboarding_variant`, `open_to_adapted_activities`, `passport_city`, `photo1_status`, `photo2_path`, `photo2_status`, `photo_moderation_overall`, `photo_status`, `photo_verification_provider`, `photo_verification_session_id`, `photo_verification_status`, `photo_verification_updated_at`, `planning_style`, `portrait_path`, `portrait_photo_status`, `portrait_rejection_code`, `portrait_url`, `practice_preferences`, `pref_open_to_adapted_activity`, `pref_open_to_standard_activity`, `preferred_age_max`, `preferred_age_min`, `premier_moment`, `profile_completed`, `referral_code`, `referral_plus_until`, `referred_by_user_id`, `rewind_credits`, `second_chance_credits`, `sport_feeling`, `sport_intensity`, `sport_match_preference`, `sport_motivation`, `sport_phrase`, `sport_practice_type`, `sport_time`, `undo_swipe_credits`, `updated_at`, `veriff_status`
+`accepted_privacy_at`, `accepted_privacy_version`, `accepted_terms_at`, `accepted_terms_version`, `activity_photo_path`, `activity_proposals_count`, `available_now_until`, `avatar_url`, `beta_splove_plus_unlocked`, `birth_date`, `body_photo_status`, `body_rejection_code`, `boost_credits`, `boost_score`, `city`, `created_at`, `discovery_radius_km`, `first_name`, `fullbody_path`, `fullbody_url`, `gender`, `ghost_move_visible`, `has_children`, `height_cm`, `id`, `identity_verified`, `intent`, `is_active`, `is_active_mode`, `is_paused`, `is_photo_verified`, `is_seed_demo`, `is_under_review`, `language`, `last_active_at`, `last_reply_at`, `latitude`, `location_source`, `location_updated_at`, `longitude`, `looking_for`, `main_photo_url`, `meet_pref`, `meet_vibe`, `messages_count`, `moderation_strikes_count`, `needs_adapted_activities`, `onboarding_completed`, `onboarding_done`, `onboarding_last_completed_step`, `onboarding_sports_count`, `onboarding_sports_with_level_count`, `onboarding_step1_sub_step`, `onboarding_variant`, `open_to_adapted_activities`, `passport_city`, `photo1_status`, `photo2_path`, `photo2_status`, `photo_3_url`, `photo_4_url`, `photo_5_url`, `photo_moderation_overall`, `photo_status`, `photo_verification_provider`, `photo_verification_session_id`, `photo_verification_status`, `photo_verification_updated_at`, `planning_style`, `portrait_path`, `portrait_photo_status`, `portrait_rejection_code`, `portrait_url`, `practice_preferences`, `pref_open_to_adapted_activity`, `pref_open_to_standard_activity`, `preferred_age_max`, `preferred_age_min`, `premier_moment`, `profile_completed`, `referral_code`, `referral_plus_until`, `referred_by_user_id`, `rewind_credits`, `second_chance_credits`, `sport_feeling`, `sport_intensity`, `sport_match_preference`, `sport_motivation`, `sport_phrase`, `sport_practice_type`, `sport_time`, `travel_city`, `travel_latitude`, `travel_location_enabled`, `travel_longitude`, `travel_radius_km`, `undo_swipe_credits`, `updated_at`, `veriff_status`
 
 ### purchases
 
@@ -359,7 +446,19 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 ### second_chance_requests
 
-`created_at`, `id`, `message`, `recipient_id`, `responded_at`, `result_conversation_id`, `result_match_id`, `sender_id`, `status`, `updated_at`
+`converted_to_match_at`, `created_at`, `id`, `message`, `read_at`, `recipient_id`, `request_source`, `responded_at`, `result_conversation_id`, `result_match_id`, `sender_id`, `status`, `updated_at`
+
+### splove_apple_consumable_fulfillments
+
+`created_at`, `original_transaction_id`, `product_id`, `transaction_id`, `user_id`
+
+### splove_apple_ghost_sandbox_transactions
+
+`created_at`, `transaction_id`, `user_id`
+
+### splove_apple_undo_sandbox_transactions
+
+`transaction_id`
 
 ### sports
 
@@ -388,32 +487,52 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 </details>
 
-## Vues officielles (3)
+## Vues officielles (4)
 
 | Vue | Type | Colonnes |
 | --- | --- | --- |
-| feed_profiles | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_status |
-| feed_profiles_ranked | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_status |
+| coup_franc_messages | view | profiles.* |
+| feed_profiles | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step, accepted_terms_version, accepted_privacy_version, ghost_move_visible, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, photo_status |
+| feed_profiles_ranked | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step, accepted_terms_version, accepted_privacy_version, ghost_move_visible, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, photo_status |
 | my_meetups | view | profiles.* |
 
-## RPC officielles (84)
+## RPC officielles (159)
 
 | Fonction | Frontend | Fichiers |
 | --- | --- | --- |
 | _splove_credit_apply_delta | — |  |
+| _splove_lock_admin_view | — |  |
+| _splove_start_timed_window | — |  |
+| account_deletion_evidence_retention | — |  |
 | activate_beta_undo_swipe_return | — |  |
+| activity_proposal_slot_is_precise | — |  |
+| activity_proposal_time_slot_is_vague | — |  |
+| activity_proposals_guard_response | — |  |
 | apply_mutual_positive_boost | — |  |
+| assign_sealed_profile_photo_owner | — |  |
+| blocks_table_uses_id_suffix_columns | — |  |
 | bump_profile_activity_proposals_count | — |  |
-| cancel_activity_proposal | oui | src/lib/messages/activityProposalMutations.ts |
+| cancel_activity_proposal | oui | src/lib/activityProposalResponseWindow.test.ts, src/lib/messages/activityProposalMutations.ts |
+| claim_account_deletion_storage_jobs | — |  |
 | claim_referral_invite | — |  |
+| claim_sealed_profile_photo_owner | — |  |
+| commerce_feature_canon | — |  |
+| commerce_feature_is_suspended | — |  |
+| commerce_suspension_effective_at | — |  |
+| commit_account_deletion | — |  |
 | complete_referral | oui | src/services/referral.service.ts |
 | conversation_match_blocked | — |  |
-| create_activity_proposal | oui | src/lib/messages/activityProposalMutations.ts, src/pages/Match.tsx |
+| coup_franc_message_is_valid | — |  |
+| coup_franc_remaining_credits | — |  |
+| create_activity_proposal | oui | src/lib/messages/activityProposalMutations.ts |
 | create_like_and_get_result | oui | src/pages/Discover.tsx, src/pages/LikesYou.tsx |
 | create_second_chance_request | oui | src/services/secondChance.service.ts |
 | discover_candidate_splove_ranking_flags | oui | src/pages/Discover.tsx |
+| discover_haversine_km | — |  |
 | discover_shared_place_flags | oui | src/pages/Discover.tsx |
-| discover_user_has_splove_plus | — |  |
+| discover_user_has_splove_plus | oui | src/lib/premiumEntitlementAccess.ts |
+| discover_viewer_effective_search_location | — |  |
+| enable_account_deletion_storage_purge_cron | — |  |
 | enforce_conversations_match_not_blocked | — |  |
 | enforce_likes_no_block_legacy | — |  |
 | enforce_likes_no_block_liker | — |  |
@@ -421,28 +540,9 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 | enforce_meetup_proposals_integrity | — |  |
 | enforce_message_body_safety | — |  |
 | enforce_messages_no_active_block | — |  |
-| ensure_profile_referral_code | — |  |
-| generate_referral_code_raw | — |  |
-| get_discover_feed_alive | oui | src/lib/discoverFeedFetch.ts |
-| get_discover_rewind_status | — |  |
-| handle_new_user | — |  |
-| in_app_try_insert_notification | — |  |
-| is_blocked_with | oui | src/services/blocks.service.ts |
-| is_conversation_participant | — |  |
-| list_user_ids_blocked_with_me | oui | src/services/blocks.service.ts |
-| mark_all_in_app_notifications_read | oui | src/services/inAppNotifications.service.ts |
-| mark_conversation_messages_read | oui | src/pages/Chat.tsx |
-| match_has_blocked_pair | — |  |
-| matches_fill_expires_at | — |  |
-| matches_fill_initiator_user | — |  |
-| moderation_resolve_photo_result | oui | src/services/photoModerationAdmin.service.ts |
-| pass_profile | oui | src/pages/Discover.tsx |
-| patch_activity_proposal_source_message_payload | oui | src/lib/messages/activityProposalMutations.ts |
-| process_in_app_notification_jobs_for | — |  |
-| profile_distances_from_viewer | — |  |
 
 
-_… et 44 autres fonctions (triggers, internes)._
+_… et 119 autres fonctions (triggers, internes)._
 
 ## Colonnes deprecated / legacy
 
@@ -459,12 +559,15 @@ _… et 44 autres fonctions (triggers, internes)._
 | activity_proposals | match_id | frontend legacy — ne pas ajouter en SQL |
 | sports | is_featured | frontend legacy — ne pas ajouter en SQL |
 | messages | response | frontend legacy — ne pas ajouter en SQL |
+| blocks | blocker | frontend legacy — ne pas ajouter en SQL |
+| blocks | blocked | frontend legacy — ne pas ajouter en SQL |
 | matches | conversation_id | absent — utiliser conversations.match_id |
 
 ## Frontend consumers (extrait)
 
 | Table | Colonne | Fichiers |
 | --- | --- | --- |
+| account_deletion_requests | status | src/lib/accountDeletionGuard.ts |
 | activity_participant_outcomes | activity_done | src/pages/Chat.tsx |
 | activity_participant_outcomes | activity_proposal_id | src/pages/Chat.tsx |
 | activity_participant_outcomes | participant_id | src/pages/Chat.tsx |
@@ -484,11 +587,11 @@ _… et 44 autres fonctions (triggers, internes)._
 | activity_proposals | reminder_18h_sent | src/lib/activityProposalsQuery.ts |
 | activity_proposals | reminder_6h_sent | src/lib/activityProposalsQuery.ts |
 | activity_proposals | responded_at | src/services/activityProposals.service.ts; src/lib/activityProposalsQuery.ts |
-| activity_proposals | scheduled_at | src/lib/messages/activityProposalMutations.ts |
+| activity_proposals | scheduled_at | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | sport | src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | status | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
 | activity_proposals | supersedes_proposal_id | src/lib/messages/activityProposalMutations.ts |
-| activity_proposals | time_slot | src/lib/messages/activityProposalMutations.ts; src/lib/activityProposalsQuery.ts |
+| activity_proposals | time_slot | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/pages/Match.tsx |
 | activity_proposals | updated_at | src/lib/activityProposalsQuery.ts |
 | analytics_events | created_at | src/pages/Analytics.tsx |
 | analytics_events | event_name | src/lib/analytics.ts; src/pages/Analytics.tsx |
@@ -497,8 +600,11 @@ _… et 44 autres fonctions (triggers, internes)._
 | analytics_events | test_name | src/lib/analytics.ts; src/pages/Analytics.tsx |
 | analytics_events | user_id | src/lib/analytics.ts; src/pages/Analytics.tsx |
 | analytics_events | variant | src/lib/analytics.ts; src/pages/Analytics.tsx |
-| blocks | blocked_id | src/pages/Discover.tsx; src/services/blocks.service.ts |
-| blocks | blocker_id | src/pages/Discover.tsx; src/services/blocks.service.ts |
+| blocks | blocked | src/services/blocks.service.ts |
+| blocks | blocker | src/services/blocks.service.ts |
+| commerce_suspensions | effective_at | src/lib/suspendedCommerceAccess.ts |
+| commerce_suspensions | feature_key | src/lib/suspendedCommerceAccess.ts |
+| commerce_suspensions | suspended | src/lib/suspendedCommerceAccess.ts |
 | conversation_typing | conversation_id | src/pages/Chat.tsx |
 | conversation_typing | updated_at | src/pages/Chat.tsx |
 | conversation_typing | user_id | src/pages/Chat.tsx |
@@ -507,7 +613,7 @@ _… et 44 autres fonctions (triggers, internes)._
 | conversation_windows | match_initiator_id | src/lib/ensureConversationWindow.ts |
 | conversation_windows | window_expires_at | src/lib/ensureConversationWindow.ts; src/pages/Chat.tsx |
 | conversations | created_at | src/pages/Messages.tsx |
-| conversations | id | src/components/AppLayout.tsx; src/lib/iconBadgeCount.ts; src/lib/matchConversationId.ts |
+| conversations | id | src/lib/matchConversationId.ts; src/lib/syncBellNotifications.ts; src/pages/Chat.tsx |
 | conversations | match_id | src/lib/ensureConversationWindow.ts; src/lib/matchPairPracticeTypes.ts; src/lib/syncBellNotifications.ts |
 | device_tokens | active_conversation_id | src/services/deviceTokens.service.ts |
 | device_tokens | active_route | src/services/deviceTokens.service.ts |
@@ -521,13 +627,9 @@ _… et 44 autres fonctions (triggers, internes)._
 | discover_profile_crossings | last_interaction_at | src/services/discoverSwipes.service.ts |
 | discover_profile_crossings | state | src/services/discoverSwipes.service.ts |
 | discover_profile_crossings | target_id | src/services/discoverSwipes.service.ts |
-| feature_activations | expires_at | src/components/splovePlus/SplovePlusScreen.tsx |
-| feature_activations | feature_type | src/components/splovePlus/SplovePlusScreen.tsx |
-| feature_purchases | created_at | src/services/features.service.ts |
-| feature_purchases | feature_key | src/services/features.service.ts |
 
 
-_… et 186 autres accès._
+_… et 190 autres accès._
 
 ## Allowlists (exceptions documentées)
 

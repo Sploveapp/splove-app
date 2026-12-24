@@ -1,8 +1,20 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildInternalNormalizedScores } from "./normalizedScores.ts";
-import { scoreFromLabels, type NormalizedModerationLabels } from "./risk.ts";
-import { callSightengine, labelsFromSightengineJson } from "./sightengine.ts";
+import {
+  contentHashesMatch,
+  decideSlotPublication,
+  objectPathFromStoredUrl,
+  sealedPublicationPath,
+  type SlotSnapshot,
+} from "./publishDecision.ts";
+import {
+  canAutoApprove,
+  scoreFromLabels,
+  shouldRevertAppliedStatus,
+  type DecisionBand,
+} from "./risk.ts";
+import { callSightengine, labelsFromSightengineJson, sightenginePayloadComplete } from "./sightengine.ts";
 
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -10,12 +22,49 @@ const corsHeaders: Record<string, string> = {
 };
 
 const BUCKET = "profile-photos";
+const MAX_BYTES = 12 * 1024 * 1024;
 
 type Body = {
   user_id?: string;
   photo_slot?: number;
   storage_path?: string;
 };
+
+type PhotoSlot = 1 | 2;
+
+type ProfileSlotRow = {
+  portrait_url: string | null;
+  fullbody_url: string | null;
+  main_photo_url: string | null;
+  avatar_url: string | null;
+  portrait_path: string | null;
+  fullbody_path: string | null;
+  photo2_path: string | null;
+  activity_photo_path: string | null;
+  photo1_status: string | null;
+  photo2_status: string | null;
+  portrait_rejection_code: string | null;
+  body_rejection_code: string | null;
+  moderation_strikes_count: number | null;
+};
+
+async function claimSealedOwner(
+  admin: SupabaseClient,
+  storagePath: string,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc("claim_sealed_profile_photo_owner", {
+    p_storage_path: storagePath,
+    p_user_id: userId,
+  });
+  return !error && Boolean(data && typeof data === "object" && (data as { ok?: unknown }).ok === true);
+}
+
+function storedObjectRef(supabaseUrl: string, storagePath: string): string {
+  const base = supabaseUrl.replace(/\/$/, "");
+  const encoded = storagePath.split("/").map((part) => encodeURIComponent(part)).join("/");
+  return `${base}/storage/v1/object/public/${BUCKET}/${encoded}`;
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -34,6 +83,72 @@ function rejectionCodeFromUi(ui?: string): string | null {
     safety_rules: "non_compliant",
   };
   return m[ui] ?? "non_compliant";
+}
+
+function isPhotoSlot(value: number): value is PhotoSlot {
+  return value === 1 || value === 2;
+}
+
+/** Chemin à un seul segment, préfixe du titulaire, et préfixe de slot. */
+export function isOwnedSlotPath(userId: string, storagePath: string, photoSlot: PhotoSlot): boolean {
+  if (!userId || !storagePath.startsWith(`${userId}/`)) return false;
+  if (storagePath.includes("..") || storagePath.includes("\\") || storagePath.includes("\0")) return false;
+  const rest = storagePath.slice(userId.length + 1);
+  if (!rest || rest.includes("/")) return false;
+  return photoSlot === 1 ? rest.startsWith("portrait_") : rest.startsWith("activity_");
+}
+
+export function storedUrlReferencesPath(stored: string | null | undefined, storagePath: string): boolean {
+  if (typeof stored !== "string") return false;
+  const bare = stored.trim().split("#")[0]?.split("?")[0] ?? "";
+  if (!bare || !storagePath) return false;
+  let decoded = bare;
+  try {
+    decoded = decodeURIComponent(bare);
+  } catch {
+    decoded = bare;
+  }
+  return decoded.endsWith(`/${storagePath}`) || decoded.endsWith(storagePath);
+}
+
+function sniffImageMime(bytes: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+function asArrayBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", asArrayBufferView(bytes));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function downloadPhoto(
+  admin: SupabaseClient,
+  storagePath: string,
+): Promise<{ bytes: Uint8Array; mime: "image/jpeg" | "image/png" | "image/webp"; sha256: string } | { error: string }> {
+  const { data: fileBlob, error: dlErr } = await admin.storage.from(BUCKET).download(storagePath);
+  if (dlErr || !fileBlob) return { error: "download_failed" };
+  const bytes = new Uint8Array(await fileBlob.arrayBuffer());
+  if (bytes.byteLength === 0) return { error: "empty_media" };
+  if (bytes.byteLength > MAX_BYTES) return { error: "media_too_large" };
+  const mime = sniffImageMime(bytes);
+  if (!mime) return { error: "unsupported_media" };
+  return { bytes, mime, sha256: await sha256Hex(bytes) };
 }
 
 Deno.serve(async (req) => {
@@ -68,12 +183,8 @@ Deno.serve(async (req) => {
   const storagePath = typeof body.storage_path === "string" ? body.storage_path.trim() : "";
   const photoSlot = Number(body.photo_slot);
 
-  if (!userId || !storagePath || (photoSlot !== 1 && photoSlot !== 2)) {
+  if (!userId || !storagePath || !isPhotoSlot(photoSlot) || !isOwnedSlotPath(userId, storagePath, photoSlot)) {
     return jsonResponse({ error: "invalid_payload" }, 400);
-  }
-
-  if (!storagePath.startsWith(`${userId}/`)) {
-    return jsonResponse({ error: "storage_path_mismatch" }, 403);
   }
 
   const userClient = createClient(supabaseUrl, anonKey, {
@@ -85,104 +196,247 @@ Deno.serve(async (req) => {
   }
 
   const admin = createClient(supabaseUrl, serviceKey);
-
-  const { data: fileBlob, error: dlErr } = await admin.storage.from(BUCKET).download(storagePath);
-  if (dlErr || !fileBlob) {
-    return jsonResponse({ error: "download_failed", detail: dlErr?.message ?? null }, 400);
+  const first = await downloadPhoto(admin, storagePath);
+  if ("error" in first) {
+    return jsonResponse({ error: first.error }, 400);
   }
-
-  const ab = await fileBlob.arrayBuffer();
-  const bytes = new Uint8Array(ab);
-  const mime = fileBlob.type || "image/jpeg";
 
   const apiUser = Deno.env.get("SIGHTENGINE_API_USER") ?? "";
   const apiSecret = Deno.env.get("SIGHTENGINE_API_SECRET") ?? "";
-  const stubApproved = (Deno.env.get("MODERATION_STUB_APPROVED") ?? "") === "1";
 
-  let provider = "none";
+  let provider = "not_configured";
   let providerPayload: unknown = null;
-  let labels: NormalizedModerationLabels;
+  let providerComplete = false;
+  let providerCode: number | null = null;
 
   if (apiUser && apiSecret) {
-    try {
-      providerPayload = await callSightengine(bytes, mime, apiUser, apiSecret);
+    const sight = await callSightengine(first.bytes, first.mime, apiUser, apiSecret);
+    if (sight.ok) {
       provider = "sightengine";
-      labels = labelsFromSightengineJson(providerPayload, photoSlot);
-    } catch (e) {
-      console.error("[moderate-photo] sightengine error", e);
-      labels = { textHeavyOrNonProfile: true, lowQuality: true };
+      providerPayload = sight.payload;
+      providerComplete = sightenginePayloadComplete(sight.payload);
+    } else {
       provider = "sightengine_error";
-      providerPayload = { error: String(e) };
+      providerCode = sight.code;
+      providerPayload = { error: sight.message, code: sight.code };
+      providerComplete = false;
     }
-  } else if (stubApproved) {
-    provider = "stub_approved";
-    labels = {};
-    providerPayload = { stub: true };
-  } else {
-    provider = "stub_pending";
-    labels = { textHeavyOrNonProfile: true, lowQuality: true };
-    providerPayload = { stub: true, pending: true };
   }
 
-  const decision = scoreFromLabels(labels, photoSlot);
-  const status = decision.band;
-  const uiReasonCode = decision.uiReasonCode;
-  const normalizedScores = buildInternalNormalizedScores(labels, photoSlot);
+  const labels = providerComplete
+    ? labelsFromSightengineJson(providerPayload, photoSlot)
+    : { providerIncomplete: true as const };
+  const scored = scoreFromLabels(labels, photoSlot);
+  let decisionBand: DecisionBand = canAutoApprove(scored, providerComplete) ? "approved" : (
+    providerComplete ? scored.band : "pending_review"
+  );
+  if (decisionBand === "approved" && !canAutoApprove(scored, providerComplete)) {
+    decisionBand = "pending_review";
+  }
 
-  const labelsJson: Record<string, unknown> = {
-    normalized: normalizedScores,
-    provider_response: providerPayload,
-  };
+  // Deuxième lecture immédiatement avant toute écriture de statut.
+  const second = await downloadPhoto(admin, storagePath);
+  const hashMatches = !("error" in second) && second.sha256 === first.sha256;
+  // Les octets analysés ne sont plus ceux de l'objet : aucune décision, y compris un refus, n'est appliquée.
+  if (!hashMatches) {
+    decisionBand = "pending_review";
+  }
+  const bytesChanged = !hashMatches;
 
-  const { error: insErr } = await admin.from("photo_moderation_results").insert({
-    user_id: userId,
-    photo_slot: photoSlot,
-    storage_path: storagePath,
-    status,
-    provider,
-    provider_labels: labelsJson,
-    risk_score: decision.riskScore,
-    decision_reason: decision.decisionReason,
+  const { data: profileRow, error: profileReadErr } = await admin
+    .from("profiles")
+    .select(
+      "portrait_url, fullbody_url, main_photo_url, avatar_url, portrait_path, fullbody_path, photo2_path, activity_photo_path, photo1_status, photo2_status, portrait_rejection_code, body_rejection_code, moderation_strikes_count",
+    )
+    .eq("id", userId)
+    .maybeSingle();
+  if (profileReadErr || !profileRow) {
+    return jsonResponse({ error: "profile_read_failed" }, 500);
+  }
+  const profile = profileRow as ProfileSlotRow;
+  const observedUrl = photoSlot === 1 ? profile.portrait_url : profile.fullbody_url;
+  const observedStatus = photoSlot === 1 ? profile.photo1_status : profile.photo2_status;
+  const livePath = objectPathFromStoredUrl(observedUrl);
+  const pathMatches = storedUrlReferencesPath(observedUrl, storagePath);
+  const decisionReason = bytesChanged ? "bytes_changed" : scored.decisionReason;
+  const publication = decideSlotPublication({
+    decision: decisionBand,
+    providerComplete,
+    hashMatches,
+    liveStatus: observedStatus,
+    livePath,
+    candidatePath: storagePath,
   });
 
-  if (insErr) {
-    console.error("[moderate-photo] insert result", insErr);
-    return jsonResponse({ error: "persist_result_failed", detail: insErr.message }, 500);
+  const resultId = crypto.randomUUID();
+  const previous: SlotSnapshot = {
+    status: observedStatus,
+    portrait_url: profile.portrait_url,
+    main_photo_url: profile.main_photo_url,
+    avatar_url: profile.avatar_url,
+    portrait_path: profile.portrait_path,
+    fullbody_url: profile.fullbody_url,
+    fullbody_path: profile.fullbody_path,
+    photo2_path: profile.photo2_path,
+    activity_photo_path: profile.activity_photo_path,
+    portrait_rejection_code: profile.portrait_rejection_code,
+    body_rejection_code: profile.body_rejection_code,
+    moderation_strikes_count: typeof profile.moderation_strikes_count === "number" ? profile.moderation_strikes_count : 0,
+  };
+
+  let publishPath: string | null = null;
+  let publishUrl: string | null = null;
+  if (decisionBand === "approved" && publication.kind !== "keep" && hashMatches) {
+    const { error: registerErr } = await admin.rpc("register_photo_moderation_submission_for_seal", {
+      p_result_id: resultId,
+      p_user_id: userId,
+      p_photo_slot: photoSlot,
+      p_storage_path: storagePath,
+      p_status: decisionBand,
+      p_sha256: first.sha256,
+    });
+    if (registerErr) {
+      return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
+    }
+    publishPath = sealedPublicationPath(userId, photoSlot, resultId, first.sha256);
+    const { error: sealErr } = await admin.storage.from(BUCKET).upload(
+      publishPath,
+      new Blob([first.bytes], { type: first.mime }),
+      {
+        contentType: first.mime,
+        upsert: false,
+      },
+    );
+    if (sealErr) {
+      const existing = await downloadPhoto(admin, publishPath);
+      if ("error" in existing || existing.sha256 !== first.sha256) {
+        return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
+      }
+    } else {
+      const sealed = await downloadPhoto(admin, publishPath);
+      if ("error" in sealed || sealed.sha256 !== first.sha256) {
+        return jsonResponse({ error: "hash_mismatch", profile_updated: false }, 409);
+      }
+    }
+    const claimed = await claimSealedOwner(admin, publishPath, userId);
+    if (!claimed) {
+      return jsonResponse({ error: "seal_failed", profile_updated: false }, 500);
+    }
+    publishUrl = storedObjectRef(supabaseUrl, publishPath);
   }
 
-  const patch: Record<string, unknown> = {};
-  if (photoSlot === 1) {
-    patch.photo1_status = status;
-    patch.portrait_rejection_code = status === "rejected" ? rejectionCodeFromUi(uiReasonCode) : null;
-  } else {
-    patch.photo2_status = status;
-    patch.body_rejection_code = status === "rejected" ? rejectionCodeFromUi(uiReasonCode) : null;
+  const writeProfile = publication.kind !== "keep";
+  const { data: committed, error: commitErr } = await admin.rpc("moderate_photo_commit", {
+    p_result_id: resultId,
+    p_user_id: userId,
+    p_photo_slot: photoSlot,
+    p_storage_path: storagePath,
+    p_status: decisionBand,
+    p_provider: provider,
+    p_provider_labels: {
+      normalized: buildInternalNormalizedScores(labels, photoSlot),
+      provider_response: providerPayload,
+      provider_code: providerCode,
+      content_sha256: first.sha256,
+      content_sha256_before_write: "error" in second ? null : second.sha256,
+      bytes_unchanged: hashMatches,
+      profile_path_match: pathMatches,
+      publication: publication.kind,
+    },
+    p_risk_score: scored.riskScore,
+    p_decision_reason: decisionReason,
+    p_publish_storage_path: publishPath,
+    p_publish_url: publishUrl,
+    p_expected_status: observedStatus ?? "pending",
+    p_expected_url: observedUrl,
+    p_write_profile: writeProfile,
+    p_profile_status: publication.kind === "keep" ? null : publication.status,
+    p_rejection_code: rejectionCodeFromUi(scored.uiReasonCode),
+    p_previous_strikes: previous.moderation_strikes_count,
+  });
+  if (commitErr) {
+    console.error("[moderate-photo] commit", commitErr);
+    return jsonResponse({
+      error: "persist_result_failed",
+      status: "pending_review",
+      decision_status: decisionBand,
+      profile_updated: false,
+      retryable: true,
+    }, 500);
   }
 
-  if (status === "rejected") {
-    const { data: row, error: readErr } = await admin
-      .from("profiles")
-      .select("moderation_strikes_count")
-      .eq("id", userId)
-      .maybeSingle();
-    if (!readErr) {
-      const prev = typeof row?.moderation_strikes_count === "number" ? row.moderation_strikes_count : 0;
-      patch.moderation_strikes_count = prev + 1;
+  let profileUpdated = Boolean(
+    committed && typeof committed === "object" && (committed as { profile_updated?: unknown }).profile_updated,
+  );
+  let appliedStatus: DecisionBand | null = profileUpdated && publication.kind !== "keep"
+    ? publication.status
+    : null;
+  let revertedAfterWrite = false;
+
+  if (profileUpdated && appliedStatus && appliedStatus !== "pending_review" && publication.kind !== "keep") {
+    const checkedPath = publishPath ?? storagePath;
+    const third = await downloadPhoto(admin, checkedPath);
+    const stillSame = !("error" in third) && contentHashesMatch(first.sha256, third.sha256);
+    if (!stillSame) {
+      const { data: latest } = await admin
+        .from("photo_moderation_results")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("photo_slot", photoSlot)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const latestId = latest?.id ? String(latest.id) : null;
+      if (shouldRevertAppliedStatus({
+        appliedStatus,
+        latestResultId: latestId,
+        ourResultId: resultId,
+        hashMatches: false,
+      })) {
+        const writtenUrl = publishUrl ?? observedUrl;
+        const { error: revertErr } = await admin.rpc("moderate_photo_revert_bytes_changed", {
+          p_result_id: resultId,
+          p_expected_status: appliedStatus,
+          p_expected_url: writtenUrl,
+          p_restore_status: previous.status,
+          p_restore_url: photoSlot === 1 ? previous.portrait_url : previous.fullbody_url,
+          p_restore_main_url: previous.main_photo_url,
+          p_restore_avatar_url: previous.avatar_url,
+          p_restore_path: photoSlot === 1 ? previous.portrait_path : previous.fullbody_path,
+          p_restore_path_2: previous.photo2_path,
+          p_restore_path_3: previous.activity_photo_path,
+          p_restore_path_4: null,
+          p_restore_rejection: photoSlot === 1 ? previous.portrait_rejection_code : previous.body_rejection_code,
+        });
+        if (!revertErr) {
+          revertedAfterWrite = true;
+          profileUpdated = false;
+          appliedStatus = "pending_review";
+        }
+      }
     }
   }
 
-  const { error: upErr } = await admin.from("profiles").update(patch).eq("id", userId);
-  if (upErr) {
-    console.error("[moderate-photo] profile update", upErr);
-    return jsonResponse({ error: "profile_update_failed", detail: upErr.message }, 500);
-  }
+  const publishedApproval =
+    !revertedAfterWrite && profileUpdated && appliedStatus === "approved" && hashMatches && providerComplete;
+  const responseStatus: DecisionBand = publishedApproval
+    ? "approved"
+    : appliedStatus === "rejected" && profileUpdated
+      ? "rejected"
+      : decisionBand === "rejected" && publication.kind === "keep" && !publication.retryable
+        ? "rejected"
+        : "pending_review";
 
   return jsonResponse({
-    status,
-    risk_score: decision.riskScore,
-    decision_reason: decision.decisionReason,
-    ui_reason_code: uiReasonCode ?? null,
+    status: responseStatus,
+    decision_status: decisionBand,
+    risk_score: scored.riskScore,
+    decision_reason: decisionReason,
+    ui_reason_code: responseStatus === "rejected" ? (scored.uiReasonCode ?? null) : null,
     provider,
-    normalized: normalizedScores,
+    profile_updated: publishedApproval || (responseStatus === "rejected" && profileUpdated),
+    retryable: revertedAfterWrite || publication.retryable || (!profileUpdated && publication.kind !== "keep"),
+    normalized: buildInternalNormalizedScores(labels, photoSlot),
   });
 });

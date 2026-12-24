@@ -5,14 +5,15 @@ const buildSyncProfilePhotoDisplayCandidates = vi.fn();
 const normalizeProfilePhotoStoredRef = vi.fn();
 const shouldPassThroughProfilePhotoDisplayUrl = vi.fn();
 
-vi.mock("../lib/profilePhotoSignedUrl", () => ({
-  getProfilePhotoSignedUrl: (...args: unknown[]) => getProfilePhotoSignedUrl(...args),
-  shouldPassThroughProfilePhotoDisplayUrl: (...args: unknown[]) =>
-    shouldPassThroughProfilePhotoDisplayUrl(...args),
-  filterProfilePhotoDisplayUrls: (urls: string[]) => urls,
-  profilePhotoObjectPathFromStoredValue: () => "user-1/portrait-1.jpg",
-  isProfilePhotosPublicStorageUrl: () => false,
-}));
+vi.mock("../lib/profilePhotoSignedUrl", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/profilePhotoSignedUrl")>();
+  return {
+    ...actual,
+    getProfilePhotoSignedUrl: (...args: unknown[]) => getProfilePhotoSignedUrl(...args),
+    shouldPassThroughProfilePhotoDisplayUrl: (...args: unknown[]) =>
+      shouldPassThroughProfilePhotoDisplayUrl(...args),
+  };
+});
 
 vi.mock("../lib/profilePhotoDisplayUrl", () => ({
   buildSyncProfilePhotoDisplayCandidates: (...args: unknown[]) =>
@@ -91,12 +92,31 @@ describe("resolveProfilePhotoStoredRefDisplayUrls", () => {
     expect(getProfilePhotoSignedUrl).not.toHaveBeenCalled();
   });
 
-  it("échec signing : aucune URL affichable → tableau vide (placeholder SPLove autorisé)", async () => {
+  it("échec signing : refuse le fallback public du bucket privé", async () => {
     getProfilePhotoSignedUrl.mockResolvedValue(null);
 
     const urls = await resolveProfilePhotoStoredRefDisplayUrls(STORAGE_PUBLIC_REF);
 
     expect(getProfilePhotoSignedUrl).toHaveBeenCalledTimes(2);
+    expect(urls).toEqual([]);
+  });
+
+  it("échec signing : refuse une ancienne URL signée", async () => {
+    getProfilePhotoSignedUrl.mockResolvedValue(null);
+
+    const urls = await resolveProfilePhotoStoredRefDisplayUrls(SIGNED_DISPLAY_URL);
+
+    expect(getProfilePhotoSignedUrl).toHaveBeenCalled();
+    expect(urls).toEqual([]);
+  });
+
+  it("échec signing sans URL HTTPS : tableau vide (placeholder SPLove autorisé)", async () => {
+    const bucketRef = "profile-photos/user-1/portrait-1.jpg";
+    normalizeProfilePhotoStoredRef.mockReturnValue(bucketRef);
+    getProfilePhotoSignedUrl.mockResolvedValue(null);
+
+    const urls = await resolveProfilePhotoStoredRefDisplayUrls(bucketRef);
+
     expect(urls).toEqual([]);
   });
 });

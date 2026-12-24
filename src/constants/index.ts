@@ -35,8 +35,11 @@ export type SportFeeling = (typeof SPORT_FEELING_OPTIONS)[number];
 export const SPORT_TIME_OPTIONS = ["matin", "midi", "soir"] as const;
 export type SportTime = (typeof SPORT_TIME_OPTIONS)[number];
 
-/** Placeholder : si true, accepte les photos sans vérification réelle (pour dev) */
-export const PHOTO_VERIFICATION_PLACEHOLDER = true;
+/**
+ * Conservé pour compatibilité. L'approbation des photos de profil
+ * appartient exclusivement à la modération serveur (`moderate-photo`).
+ */
+export const PHOTO_VERIFICATION_PLACEHOLDER = false;
 
 /** Types de photos interdits (anti-fake) */
 export const PHOTO_FORBIDDEN_TYPES = [

@@ -5,6 +5,7 @@ import {
   isOAuthBrowserOpenAllowedUrl,
   resetOAuthBrowserWaitStateForTests,
   routeOAuthDeepLink,
+  setActiveNativeOAuthProviderForTests,
 } from "./capacitorOAuth";
 
 const GOOGLE_AUTHORIZE =
@@ -29,6 +30,7 @@ vi.mock("@capacitor/browser", () => ({
 
 vi.mock("@capacitor/core", () => ({
   Capacitor: { getPlatform: () => "ios", isNativePlatform: () => true },
+  registerPlugin: vi.fn(() => ({})),
 }));
 
 vi.mock("./completeNativeOAuthReturn", () => ({
@@ -58,11 +60,13 @@ describe("capacitorOAuth garde-fous Browser.open iOS", () => {
   });
 
   it("routeOAuthDeepLink traite le callback sans Browser.open", async () => {
+    setActiveNativeOAuthProviderForTests("google");
     const routed = await routeOAuthDeepLink(CALLBACK);
     expect(routed).toBe(true);
   });
 
   it("routeOAuthDeepLink accepte access_token dans le fragment", async () => {
+    setActiveNativeOAuthProviderForTests("google");
     const routed = await routeOAuthDeepLink(
       "splove://auth/callback#access_token=at-example&refresh_token=rt-example",
     );

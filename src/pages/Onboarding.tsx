@@ -5,7 +5,6 @@ import { Accessibility } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { env } from "../lib/env";
 import { useAuth } from "../contexts/AuthContext";
-import { GlobalHeader } from "../components/GlobalHeader";
 import { SplashScreen } from "../components/SplashScreen";
 import { isAdultFromBirthIso } from "../lib/ageGate";
 import {
@@ -25,7 +24,24 @@ import {
   searchCitiesApprox,
 } from "../lib/geocoding";
 import { formatCityDisplay, normalizePrimaryLocalityLabel, normalizeProfileCityForStorage } from "../lib/formatCityDisplay";
-import { clearOnboardingUiLocalCache } from "../lib/onboardingUiLocalCache";
+import {
+  clearOnboardingUiLocalCache,
+  readOnboardingStepProgress,
+  saveOnboardingStepProgress,
+} from "../lib/onboardingUiLocalCache";
+import {
+  logOnboardingProgressHydrate,
+  mergeOnboardingSavedProgress,
+  fetchOnboardingProgressFromProfile,
+  nextMonotonicOnboardingProgress,
+  persistOnboardingProgressToProfile,
+} from "../lib/onboardingStepPersistence";
+import {
+  resolveOnboardingResumePosition,
+  shouldShowOnboardingResumeToast,
+  type OnboardingResumeDraft,
+  type OnboardingSavedProgress,
+} from "../lib/onboardingStepResume";
 import { offerPushNotificationsAfterOnboarding } from "../lib/pushNotifications";
 import { getCurrentPositionCoords } from "../utils/geolocation";
 import {
@@ -36,8 +52,14 @@ import {
   CTA_DISABLED_BG,
   TEXT_ON_BRAND,
 } from "../constants/theme";
-import { PHOTO_VERIFICATION_PLACEHOLDER } from "../constants";
 import { profilePhotoStoragePathFromPublicUrl } from "../lib/profilePhotoStoragePath";
+import {
+  bothPrimaryPhotosApproved,
+  decideOnboardingModeration,
+  omitClientPhotoModerationFields,
+  onboardingSubmitIncompleteFlags,
+  profilePhotosAwaitingModeration,
+} from "../lib/onboardingPhotoModeration";
 import { photoModerationHeadline, photoModerationRejectedDetail } from "../lib/photoModerationUi";
 import { invokeModeratePhoto } from "../services/photoModeration.service";
 import type { PhotoModerationStatus } from "../types/photoModeration.types";
@@ -55,11 +77,13 @@ import {
   PROFILE_MIN_VISIBLE_AGE,
   normalizePreferredAgeRange,
 } from "../lib/profileAge";
-import { parseSportMatchPreference, type SportMatchPreferenceDb } from "../lib/sportMatchPreference";
+import {
+  normalizeOnboardingSportMatchPreference,
+  type OnboardingSportMatchPreference,
+} from "../lib/sportMatchPreference";
 import {
   auditOnboardingProfileForDiscover,
   auditProfileCriticalDataForDiscover,
-  computeStrictCompletionFlags,
   isProfileReadyForDiscover,
   messageForDiscoverReadinessGap,
 } from "../lib/onboardingDiscoverReadiness";
@@ -74,25 +98,35 @@ import {
 import {
   normalizeProfilePhotoStoredRef,
   resolveProfilePhotoDisplayUrl,
-  uploadProfilePhoto,
 } from "../lib/profilePhotoUpload";
 import { SPLovePhotoLog } from "../lib/profilePhotoPipelineLog";
-import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../lib/photoTraceLog";
-import { PhotoFlowLog, PHOTO_FLOW_READBACK_SELECT } from "../lib/photoFlowLog";
+import { logPhotoComponent, logPhotoTrace } from "../lib/photoTraceLog";
+import { PhotoFlowLog } from "../lib/photoFlowLog";
 import { fetchProfileScreenFields, mergeProfileScreenRowPreservingPhotos } from "../lib/profileScreenHydrate";
-import { buildOnboardingPhotoUpsertPayload } from "../lib/onboardingProfilePhotos";
 import {
   ensureOnboardingCompletionInProfile,
   fetchProfileAfterOnboardingSubmit,
   mergeProfileRowPreservingCompletion,
+  profileReadyForCompletionFlags,
   profileRowOnboardingComplete,
 } from "../lib/onboardingCompletion";
+import { buildConfirmedLocationPatch } from "../lib/onboardingLocationDraft";
+import { parseFiniteCoordinate } from "../constants/discoverGeo";
 import { OnboardingFlowLog } from "../lib/onboardingFlowLog";
+import { buildLegalAcceptancePayload } from "../lib/legalDocumentAcceptance";
 import { clearProfilePhotoResolutionCache } from "../hooks/useProfilePhotoSignedUrl";
 import {
-  countOnboardingPersistedPhotoSlots,
-  onboardingPhotosFullyPersisted,
+  onboardingGalleryPhotosFullyPersisted,
 } from "../lib/onboardingPhotoSlots";
+import {
+  countPersistedGalleryPhotos,
+  createEmptyOnboardingPhotoGallery,
+  mergeOnboardingGalleryPayloadIntoProfilePayload,
+  orderedPhotoRefsFromProfileRow,
+} from "../lib/onboardingPhotoGallery";
+import { ensureOnboardingGalleryPersistedWithReadback } from "../lib/persistOnboardingGalleryPhotos";
+import { OnboardingPhotoGalleryStep } from "../components/onboarding/OnboardingPhotoGalleryStep";
+import { useOnboardingKeyboardForm } from "../hooks/useOnboardingKeyboardForm";
 import {
   type EnergyOptionKey,
   normalizeIntensityForOnboardingHydrate,
@@ -173,10 +207,6 @@ function pickOnboardingPhotoPreviewSrc(
   if (isSafePhotoPreviewSrc(remoteResolved)) return remoteResolved!.trim();
   if (isSafePhotoPreviewSrc(savedHttpUrl)) return savedHttpUrl!.trim();
   return null;
-}
-
-function revokeObjectUrlSafe(url: string | null | undefined): void {
-  if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
 }
 
 const genderOptions = [
@@ -320,6 +350,8 @@ const OPTIONAL_PROFILE_COLUMNS = [
   "language",
   "accepted_terms_at",
   "accepted_privacy_at",
+  "accepted_terms_version",
+  "accepted_privacy_version",
 ] as const;
 
 function isMissingOptionalProfileColumnError(
@@ -385,6 +417,9 @@ const PROTECTED_PROFILE_PHOTO_COLUMNS = new Set([
   "fullbody_url",
   "main_photo_url",
   "avatar_url",
+  "photo_3_url",
+  "photo_4_url",
+  "photo_5_url",
 ]);
 
 type ProdPayloadSanitizeContext = {
@@ -487,8 +522,6 @@ function profileRowHasCanonicalPhotos(row: Record<string, unknown> | null | unde
   return portrait.length > 0 || fullbody.length > 0 || main.length > 0;
 }
 
-const ONBOARDING_PHOTO_READBACK_SELECT = PHOTO_FLOW_READBACK_SELECT;
-
 /** Retire les champs photo vides du payload pour qu’un upsert ne force pas `null` en BDD. */
 function omitEmptyCanonicalPhotoUrlsFromPayload(
   payload: Record<string, unknown>,
@@ -501,79 +534,6 @@ function omitEmptyCanonicalPhotoUrlsFromPayload(
     }
   }
   return next;
-}
-
-async function readbackOnboardingProfilePhotos(
-  userId: string,
-): Promise<Record<string, unknown> | null> {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select(ONBOARDING_PHOTO_READBACK_SELECT)
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) {
-    PhotoFlowLog.profileReadback({
-      userId,
-      source: "Onboarding.readbackOnboardingProfilePhotos",
-      error: error.message,
-    });
-    console.error("[Onboarding] photo readback failed", {
-      userId,
-      message: error.message,
-      code: error.code,
-    });
-    return null;
-  }
-  return (data as Record<string, unknown> | null) ?? null;
-}
-
-type OnboardingPhotoPersistOutcome =
-  | { ok: true; row: Record<string, unknown> }
-  | { ok: false; error: string };
-
-/** Écriture dédiée + readback : au moins une URL canonique doit exister en BDD. */
-async function ensureOnboardingPhotosPersistedWithReadback(
-  userId: string,
-  portraitUrl: string,
-  fullbodyUrl: string,
-  source: string,
-): Promise<OnboardingPhotoPersistOutcome> {
-  await ensureOnboardingPhotosInProfile(userId, portraitUrl, fullbodyUrl, source);
-  let row = await readbackOnboardingProfilePhotos(userId);
-  if (row && profileRowHasCanonicalPhotos(row)) {
-    PhotoFlowLog.profileReadback({
-      userId,
-      source: `${source}.readback_ok`,
-      row,
-    });
-    return { ok: true, row };
-  }
-
-  await ensureOnboardingPhotosInProfile(userId, portraitUrl, fullbodyUrl, `${source}.retry`);
-  row = await readbackOnboardingProfilePhotos(userId);
-  if (row && profileRowHasCanonicalPhotos(row)) {
-    PhotoFlowLog.profileReadback({
-      userId,
-      source: `${source}.retry.readback_ok`,
-      row,
-    });
-    return { ok: true, row };
-  }
-
-  console.error("[Onboarding] photo persistence readback failed", {
-    userId,
-    source,
-    portraitPresent: Boolean(portraitUrl?.trim()),
-    fullbodyPresent: Boolean(fullbodyUrl?.trim()),
-    readback: row
-      ? {
-          portrait_url: row.portrait_url ?? null,
-          fullbody_url: row.fullbody_url ?? null,
-          main_photo_url: row.main_photo_url ?? null,
-        }
-      : null,
-  });
-  return { ok: false, error: "photo_readback_missing_canonical_urls" };
 }
 
 function mergeOnboardingPhotosIntoProfileRow(
@@ -598,83 +558,6 @@ function mergeOnboardingPhotosIntoProfileRow(
   }
   next.main_photo_url = portrait || fullbody;
   return next;
-}
-
-/** Écriture dédiée des URLs photo canoniques — indépendante des retries sanitize du gros upsert. */
-async function ensureOnboardingPhotosInProfile(
-  userId: string,
-  portraitUrl: string,
-  fullbodyUrl: string,
-  source: string,
-): Promise<Record<string, unknown> | null> {
-  const portrait = normalizeProfilePhotoStoredRef(portraitUrl, supabase).trim();
-  const fullbody = normalizeProfilePhotoStoredRef(fullbodyUrl, supabase).trim();
-  if (!portrait && !fullbody) return null;
-
-  SPLovePhotoLog.urlGenerated({
-    source,
-    userId,
-    storedRef: portrait || fullbody,
-    displayUrl: portrait || fullbody,
-    extra: { hasPortrait: Boolean(portrait), hasFullbody: Boolean(fullbody) },
-  });
-
-  const payload =
-    buildOnboardingPhotoUpsertPayload(userId, portraitUrl, fullbodyUrl, supabase) ?? null;
-  if (!payload) return null;
-
-  PhotoFlowLog.profileSavePayload({
-    userId,
-    source,
-    operation: "upsert",
-    payload,
-  });
-
-  const { data, error } = await supabase
-    .from("profiles")
-    .upsert(payload, { onConflict: "id" })
-    .select(PHOTO_FLOW_READBACK_SELECT)
-    .maybeSingle();
-
-  if (error) {
-    SPLovePhotoLog.dbSaveError({
-      source,
-      userId,
-      storedRef: portrait || fullbody,
-      error: error.message,
-    });
-    PhotoFlowLog.profileReadback({
-      userId,
-      source,
-      error: error.message,
-    });
-    console.error("[Onboarding] ensureOnboardingPhotosInProfile failed", { userId, source, error });
-    return null;
-  }
-
-  const savedRow = (data ?? { id: userId, ...payload }) as Record<string, unknown>;
-  PhotoFlowLog.profileReadback({
-    userId,
-    source,
-    row: savedRow,
-  });
-
-  SPLovePhotoLog.dbSaveSuccess({
-    source,
-    userId,
-    storedRef: portrait || fullbody,
-    profileRow: (data ?? { id: userId, ...payload }) as Record<string, unknown>,
-  });
-  PhotoFlowLog.savedToProfile({
-    userId,
-    profileId: userId,
-    photoField: portrait ? "portrait_url" : "fullbody_url",
-    storedRef: portrait || fullbody,
-    main_photo_url: portrait || fullbody,
-    portrait_url: portrait || null,
-  });
-  clearProfilePhotoResolutionCache();
-  return (data ?? { id: userId, ...payload }) as Record<string, unknown>;
 }
 
 /** Valeurs BDD existantes (`profiles.intent`) — ne pas casser Discover/Matching. */
@@ -732,16 +615,9 @@ function onboardingPulseKey(s: number): string {
 }
 
 const ONBOARDING_RADIUS_KM_OPTIONS = [10, 25, 50, 100] as const;
-const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
-const PHOTO_ACCEPT_MIMES = new Set(["image/jpeg", "image/png"]);
-const ONBOARDING_PHOTO_MAX_MB = Math.round(PHOTO_MAX_BYTES / (1024 * 1024));
-
-function countOnboardingPhotoSlots(portraitSavedUrl: string, bodySavedUrl: string): number {
-  return countOnboardingPersistedPhotoSlots(portraitSavedUrl, bodySavedUrl);
-}
 
 const ONBOARDING_SPORT_MATCH_OPTIONS: readonly {
-  value: SportMatchPreferenceDb;
+  value: OnboardingSportMatchPreference;
   labelKey: string;
   descKey: string;
 }[] = [
@@ -751,7 +627,6 @@ const ONBOARDING_SPORT_MATCH_OPTIONS: readonly {
     labelKey: "sport_match_pref_open_label",
     descKey: "sport_match_pref_open_desc",
   },
-  { value: "both", labelKey: "sport_match_pref_both_label", descKey: "sport_match_pref_both_desc" },
 ];
 
 const BIRTH_YEAR_MIN = 1900;
@@ -828,8 +703,7 @@ export default function Onboarding() {
   const [stepHint, setStepHint] = useState<string | null>(null);
   const [photoStepError, setPhotoStepError] = useState<string | null>(null);
   const [moderationSuccessNote, setModerationSuccessNote] = useState<string | null>(null);
-  const portraitInputRef = useRef<HTMLInputElement>(null);
-  const bodyInputRef = useRef<HTMLInputElement>(null);
+  const [resumeToast, setResumeToast] = useState<string | null>(null);
   /** Évite la redirection /auth pendant le submit final (race `user` / getSession). */
   const onboardingSubmitInFlightRef = useRef(false);
   const applePhotosFocusAppliedRef = useRef(false);
@@ -860,7 +734,8 @@ export default function Onboarding() {
   const [selectedSportIds, setSelectedSportIds] = useState<(string | number)[]>([]);
   const [selectedSports, setSelectedSports] = useState<SportOption[]>([]);
   const [sportLevelsById, setSportLevelsById] = useState<Record<string, string>>({});
-  const [sportMatchPreference, setSportMatchPreference] = useState<SportMatchPreferenceDb>("same_sports");
+  const [sportMatchPreference, setSportMatchPreference] =
+    useState<OnboardingSportMatchPreference>("same_sports");
   const [sportTime, setSportTime] = useState("");
   const [sportMotivations, setSportMotivations] = useState<string[]>([]);
   const [onboardingVariant, setOnboardingVariant] = useState<OnboardingVariant>("A");
@@ -869,16 +744,14 @@ export default function Onboarding() {
   const [heightCmInput, setHeightCmInput] = useState("");
   const [hasChildrenChoice, setHasChildrenChoice] = useState<HasChildrenChoice>("");
   const [sportPhraseOptional, setSportPhraseOptional] = useState("");
-  const [portraitFile, setPortraitFile] = useState<File | null>(null);
-  const [bodyFile, setBodyFile] = useState<File | null>(null);
-  const [portraitLocalPreviewUrl, setPortraitLocalPreviewUrl] = useState<string | null>(null);
-  const [bodyLocalPreviewUrl, setBodyLocalPreviewUrl] = useState<string | null>(null);
   const [portraitSavedUrl, setPortraitSavedUrl] = useState("");
   const [bodySavedUrl, setBodySavedUrl] = useState("");
+  const [photoGallerySavedUrls, setPhotoGallerySavedUrls] = useState<string[]>(
+    createEmptyOnboardingPhotoGallery,
+  );
+  const [photoUploadingSlotIndex, setPhotoUploadingSlotIndex] = useState<number | null>(null);
   const [portraitDisplayResolved, setPortraitDisplayResolvedState] = useState<string | null>(null);
   const [bodyDisplayResolved, setBodyDisplayResolvedState] = useState<string | null>(null);
-  const [portraitPreviewLoadFailed, setPortraitPreviewLoadFailed] = useState(false);
-  const [bodyPreviewLoadFailed, setBodyPreviewLoadFailed] = useState(false);
 
   /** Empêche d’effacer une preview HTTPS valide (ex. resolve async → null / empty). */
   const writePortraitDisplayResolved = (
@@ -942,7 +815,6 @@ export default function Onboarding() {
       return nextTrim || null;
     });
   };
-  const [photoUploadingKind, setPhotoUploadingKind] = useState<null | "portrait" | "body">(null);
   const [practicePreferences, setPracticePreferences] = useState<string[]>([]);
   const [adaptedAmenagements, setAdaptedAmenagements] = useState<AdaptedPracticeAmenagements>("");
   const [openToAdaptedPractice, setOpenToAdaptedPractice] = useState<OpenToAdaptedPractice | "">("");
@@ -955,8 +827,12 @@ export default function Onboarding() {
   const [error, setError] = useState<string | null>(null);
   const [optionalProfileWarning, setOptionalProfileWarning] = useState<string | null>(null);
   const [hydratingDraft, setHydratingDraft] = useState(false);
+  const [onboardingStepReady, setOnboardingStepReady] = useState(false);
   const [photoStepDraftSaving, setPhotoStepDraftSaving] = useState(false);
+  const [stepAdvanceSaving, setStepAdvanceSaving] = useState(false);
   const hydratedDraftRef = useRef(false);
+  const onboardingResumeAppliedRef = useRef(false);
+  const maxValidatedProgressRef = useRef({ lastValidatedStep: 0, lastValidatedStep1SubStep: -1 });
 
   useEffect(() => {
     stashPendingReferralCodeFromSearch(searchParams.get("ref"));
@@ -980,7 +856,7 @@ export default function Onboarding() {
       void (async () => {
         setObCitySuggestLoading(true);
         try {
-          const rows = await searchCitiesApprox(q);
+          const rows = await searchCitiesApprox(q, language);
           setObCitySuggestions(rows);
         } finally {
           setObCitySuggestLoading(false);
@@ -988,7 +864,7 @@ export default function Onboarding() {
       })();
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [obLocCity, step]);
+  }, [language, obLocCity, step]);
 
   function logDetailedError(
     step: string,
@@ -1065,9 +941,38 @@ export default function Onboarding() {
     if (main) payload.main_photo_url = main;
   }
 
+  useEffect(() => {
+    hydratedDraftRef.current = false;
+    onboardingResumeAppliedRef.current = false;
+    maxValidatedProgressRef.current = { lastValidatedStep: 0, lastValidatedStep1SubStep: -1 };
+    setOnboardingStepReady(false);
+  }, [user?.id]);
+
+  async function persistOnboardingStepProgress(
+    validatedStep: number,
+    validatedStep1SubStep: number,
+    photoOverrides?: OnboardingDraftPhotoOverrides,
+  ): Promise<void> {
+    if (!user?.id) return;
+    const nextProgress = nextMonotonicOnboardingProgress(
+      maxValidatedProgressRef.current,
+      validatedStep,
+      validatedStep1SubStep,
+    );
+    maxValidatedProgressRef.current = nextProgress;
+    await saveOnboardingDraft(validatedStep, photoOverrides, nextProgress);
+    await saveOnboardingStepProgress(
+      user.id,
+      nextProgress.lastValidatedStep,
+      nextProgress.lastValidatedStep1SubStep,
+    );
+    await persistOnboardingProgressToProfile(supabase, user.id, nextProgress);
+  }
+
   async function saveOnboardingDraft(
     currentStep: number,
     photoOverrides?: OnboardingDraftPhotoOverrides,
+    progress?: OnboardingSavedProgress,
   ): Promise<void> {
     if (!user?.id) return;
     const userId = user.id;
@@ -1093,6 +998,10 @@ export default function Onboarding() {
         id: userId,
         updated_at: nowIso,
       };
+      if (progress) {
+        payload.onboarding_last_completed_step = progress.lastValidatedStep;
+        payload.onboarding_step1_sub_step = progress.lastValidatedStep1SubStep;
+      }
       if (currentStep >= 1) {
         payload.first_name = firstName.trim() || null;
         payload.birth_date = birthDate || null;
@@ -1111,15 +1020,14 @@ export default function Onboarding() {
         payload.meet_pref = dbIntent;
       }
       if (currentStep >= 2) {
-        payload.city = normalizeProfileCityForStorage(obLocCity);
-        payload.latitude = obLocLat;
-        payload.longitude = obLocLng;
-        payload.discovery_radius_km = obLocRadiusKm;
-        payload.location_source = (obLocSource ?? (obLocCity.trim() ? "manual" : null)) as
-          | "manual"
-          | "device"
-          | null;
-        payload.location_updated_at = nowIso;
+        const locationPatch = buildConfirmedLocationPatch({
+          city: obLocCity,
+          latitude: obLocLat,
+          longitude: obLocLng,
+          radiusKm: obLocRadiusKm,
+          source: obLocSource,
+        });
+        if (locationPatch) Object.assign(payload, locationPatch);
       }
       if (currentStep >= 8) {
         payload.needs_adapted_activities = needsAdaptedActivitiesForDb(adaptedAmenagements);
@@ -1137,7 +1045,9 @@ export default function Onboarding() {
         applyOnboardingDraftCanonicalPhotoFields(payload, photoOverrides);
       }
       if (currentStep >= 10) payload.practice_preferences = practicePreferences;
-      if (currentStep >= 5) payload.sport_match_preference = sportMatchPreference;
+      if (currentStep >= 5) {
+        payload.sport_match_preference = normalizeOnboardingSportMatchPreference(sportMatchPreference);
+      }
       payload.onboarding_sports_count = selectedSportIds.length;
       payload.onboarding_sports_with_level_count = selectedSportIds.filter((id) =>
         hasValidSportPracticeLevel(sportLevelsById[String(id)]),
@@ -1347,8 +1257,8 @@ export default function Onboarding() {
           const rawHyd = typeof row.city === "string" ? row.city.trim() : "";
           setObLocCity(formatCityDisplay(rawHyd) || rawHyd);
         }
-        setObLocLat(typeof row.latitude === "number" ? row.latitude : null);
-        setObLocLng(typeof row.longitude === "number" ? row.longitude : null);
+        setObLocLat(parseFiniteCoordinate(row.latitude));
+        setObLocLng(parseFiniteCoordinate(row.longitude));
         setObLocRadiusKm(
           typeof row.discovery_radius_km === "number" && [10, 25, 50, 100].includes(row.discovery_radius_km)
             ? row.discovery_radius_km
@@ -1376,7 +1286,7 @@ export default function Onboarding() {
               ? "no"
               : null);
         setOpenToAdaptedPractice(parseHydratedOpenToAdapted(opennessRaw));
-        setSportMatchPreference(parseSportMatchPreference(row.sport_match_preference));
+        setSportMatchPreference(normalizeOnboardingSportMatchPreference(row.sport_match_preference));
         setAdaptedAmenagements(
           adaptedAmenagementsFromProfile(row.needs_adapted_activities, opennessRaw)
         );
@@ -1394,6 +1304,7 @@ export default function Onboarding() {
         const activityRef = normalizeProfilePhotoStoredRef(firstBodyRef, supabase);
         setPortraitSavedUrl(faceRef);
         setBodySavedUrl(activityRef);
+        setPhotoGallerySavedUrls(orderedPhotoRefsFromProfileRow(row));
         if (faceRef.startsWith("http://") || faceRef.startsWith("https://")) {
           console.log("[PROFILE_PHOTO_RUNTIME] direct_url_selected", {
             origin: "hydrateDraft",
@@ -1484,29 +1395,130 @@ export default function Onboarding() {
           .from("profile_sports")
           .select("sport_id, level")
           .eq("profile_id", userId);
+        let hydratedSportIds: (string | number)[] = [];
+        let hydratedSportLevels: Record<string, string> = {};
         if (!cancelled && !sportErr && ps) {
           const rows = ps as { sport_id: string | number; level?: string | null }[];
-          setSelectedSportIds(rows.map((x) => x.sport_id));
+          hydratedSportIds = rows.map((x) => x.sport_id);
           const levels: Record<string, string> = {};
           for (const rowSport of rows) {
             const lv = (rowSport.level ?? "").trim();
             const normalized = normalizeSportPracticeLevel(lv);
             if (normalized) levels[String(rowSport.sport_id)] = normalized;
           }
+          hydratedSportLevels = levels;
+          setSelectedSportIds(hydratedSportIds);
           setSportLevelsById(levels);
+        }
+
+        if (!cancelled && searchParams.get("focus") !== "photos" && !onboardingResumeAppliedRef.current) {
+          onboardingResumeAppliedRef.current = true;
+          const hydratedGender = String(row.gender ?? "");
+          const hydratedInterestedIn = normalizeInterestedInValues(row.looking_for);
+          const hydratedIntent = uiIntentFromDbIntent(row.intent);
+          const rawHydCity = typeof row.city === "string" ? row.city.trim() : "";
+          const hydratedCity = formatCityDisplay(rawHydCity) || rawHydCity;
+          const hydratedLat = parseFiniteCoordinate(row.latitude);
+          const hydratedLng = parseFiniteCoordinate(row.longitude);
+          const hydratedRadius =
+            typeof row.discovery_radius_km === "number" &&
+            [10, 25, 50, 100].includes(row.discovery_radius_km)
+              ? row.discovery_radius_km
+              : 25;
+          const opennessRaw =
+            row.open_to_adapted_activities ??
+            (row.pref_open_to_adapted_activity === true
+              ? "yes"
+              : row.pref_open_to_adapted_activity === false
+                ? "no"
+                : null);
+          const hydratedOpenToAdapted = parseHydratedOpenToAdapted(opennessRaw);
+          const hydratedGallery = orderedPhotoRefsFromProfileRow(row);
+
+          const resumeDraft: OnboardingResumeDraft = {
+            firstName: String(row.first_name ?? ""),
+            birthDate: isoBirth,
+            obPreferredAgeMinStr: apHydr.minStr,
+            obPreferredAgeMaxStr: apHydr.maxStr,
+            gender: hydratedGender,
+            interestedIn: hydratedInterestedIn,
+            obLocCity: hydratedCity,
+            obLocLat: hydratedLat,
+            obLocLng: hydratedLng,
+            obLocRadiusKm: hydratedRadius,
+            selectedSportIds: hydratedSportIds,
+            sportLevelsById: hydratedSportLevels,
+            intent: hydratedIntent,
+            openToAdaptedPractice: hydratedOpenToAdapted,
+            photoGallerySavedUrls: hydratedGallery,
+          };
+
+          const savedProgress = await readOnboardingStepProgress(userId);
+          const dbProgress = await fetchOnboardingProgressFromProfile(supabase, userId, row);
+          const progress = mergeOnboardingSavedProgress(
+            dbProgress,
+            savedProgress
+              ? {
+                  lastValidatedStep: savedProgress.lastValidatedStep,
+                  lastValidatedStep1SubStep: savedProgress.lastValidatedStep1SubStep,
+                }
+              : null,
+          );
+          maxValidatedProgressRef.current = progress;
+          logOnboardingProgressHydrate(
+            "Onboarding.hydrateDraft",
+            progress,
+            row.onboarding_completed === true,
+          );
+          if (import.meta.env.DEV) {
+            console.info("[ONBOARDING_PROGRESS] photos_hydrate", {
+              count: countPersistedGalleryPhotos(hydratedGallery),
+              urls: hydratedGallery.filter((u) => u.trim()).length,
+            });
+          }
+          const resumePosition = resolveOnboardingResumePosition(resumeDraft, progress);
+          if (import.meta.env.DEV) {
+            console.info("[ONBOARDING_PROGRESS] resume_position", resumePosition);
+          }
+          setStep(resumePosition.step);
+          setStep1SubStep(resumePosition.step1SubStep);
+          if (shouldShowOnboardingResumeToast(progress)) {
+            setResumeToast(t("onboarding_resume_toast"));
+          }
+        } else if (!cancelled) {
+          const savedProgress = await readOnboardingStepProgress(userId);
+          const dbProgress = await fetchOnboardingProgressFromProfile(supabase, userId, row);
+          maxValidatedProgressRef.current = mergeOnboardingSavedProgress(
+            dbProgress,
+            savedProgress
+              ? {
+                  lastValidatedStep: savedProgress.lastValidatedStep,
+                  lastValidatedStep1SubStep: savedProgress.lastValidatedStep1SubStep,
+                }
+              : null,
+          );
         }
       } finally {
         hydratedDraftRef.current = true;
-        if (!cancelled) setHydratingDraft(false);
+        if (!cancelled) {
+          setHydratingDraft(false);
+          setOnboardingStepReady(true);
+        }
       }
     }
     void hydrateDraft();
     return () => {
       cancelled = true;
     };
-  }, [user?.id, authLoading, isProfileComplete, setLanguage]);
+  }, [user?.id, authLoading, isProfileComplete, setLanguage, searchParams, t]);
 
-  /** iOS Apple natif : ouvre l’étape photo existante si focus=photos et aucune photo enregistrée. */
+  useEffect(() => {
+    if (!resumeToast) return;
+    const timer = window.setTimeout(() => setResumeToast(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [resumeToast]);
+
+  /** iOS Apple natif : ouvre l'étape photo existante si focus=photos et aucune photo enregistrée. */
   useEffect(() => {
     if (searchParams.get("focus") !== "photos") return;
     if (applePhotosFocusAppliedRef.current) return;
@@ -1612,6 +1624,63 @@ export default function Onboarding() {
     };
   }, [authLoading, isProfileLoading, profile, refetchProfile, user?.id]);
 
+  /**
+   * Après un refus de photo, une approbation ultérieure peut rendre le profil complet.
+   * N'écrit les trois indicateurs que si tous les contrôles obligatoires passent.
+   */
+  useEffect(() => {
+    if (!user?.id || authLoading || isProfileLoading) return;
+    if (!profile?.id || profile.id !== user.id) return;
+    const row = profile as Record<string, unknown>;
+    if (
+      row.profile_completed === true &&
+      row.onboarding_completed === true &&
+      row.onboarding_done === true
+    ) {
+      return;
+    }
+    if (profilePhotosAwaitingModeration(row)) {
+      setModerationSuccessNote(t("onboarding_moderation_pending_banner"));
+    }
+    if (!profileReadyForCompletionFlags(row)) return;
+
+    let cancelled = false;
+    void ensureOnboardingCompletionInProfile(
+      supabase,
+      user.id,
+      new Date().toISOString(),
+      "Onboarding.recheckAfterPhotoApproval",
+      { writeLegalAcceptance: false },
+    ).then((result) => {
+      if (!cancelled && result.row) void refetchProfile();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isProfileLoading, profile, refetchProfile, t, user?.id]);
+
+  /** Reprend la validation dès que la modération serveur approuve les photos, sans recommencer l'inscription. */
+  useEffect(() => {
+    if (!user?.id || authLoading || isProfileLoading) return;
+    if (!profile?.id || profile.id !== user.id) return;
+    const row = profile as Record<string, unknown>;
+    if (
+      row.profile_completed === true &&
+      row.onboarding_completed === true &&
+      row.onboarding_done === true
+    ) {
+      return;
+    }
+    if (!profilePhotosAwaitingModeration(row)) return;
+
+    const timer = window.setInterval(() => {
+      void refetchProfile();
+    }, 8000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [authLoading, isProfileLoading, profile, refetchProfile, user?.id]);
+
   const quickPickSportsOrdered = useMemo(
     () => orderedQuickPickSports(sportsCatalog),
     [sportsCatalog],
@@ -1646,14 +1715,6 @@ export default function Onboarding() {
     setSportSearch("");
   }
 
-  const portraitPreviewUrl = useMemo(
-    () => (portraitFile ? URL.createObjectURL(portraitFile) : null),
-    [portraitFile]
-  );
-  const bodyPreviewUrl = useMemo(
-    () => (bodyFile ? URL.createObjectURL(bodyFile) : null),
-    [bodyFile]
-  );
   useEffect(() => {
     console.log("[PROFILE_PHOTO_RUNTIME] component_file", {
       file: "src/pages/Onboarding.tsx",
@@ -1662,7 +1723,7 @@ export default function Onboarding() {
   }, []);
 
   useEffect(() => {
-    if (portraitFile || !portraitSavedUrl.trim()) return;
+    if (!portraitSavedUrl.trim()) return;
     let cancelled = false;
     const saved = portraitSavedUrl.trim();
 
@@ -1700,10 +1761,10 @@ export default function Onboarding() {
     return () => {
       cancelled = true;
     };
-  }, [portraitSavedUrl, portraitFile, user?.id]);
+  }, [portraitSavedUrl, user?.id]);
 
   useEffect(() => {
-    if (bodyFile || !bodySavedUrl.trim()) return;
+    if (!bodySavedUrl.trim()) return;
     let cancelled = false;
     const saved = bodySavedUrl.trim();
 
@@ -1739,7 +1800,7 @@ export default function Onboarding() {
     return () => {
       cancelled = true;
     };
-  }, [bodySavedUrl, bodyFile, user?.id]);
+  }, [bodySavedUrl, user?.id]);
 
   const profileRow = profile as Record<string, unknown> | null | undefined;
   const directFaceUrl = useMemo(() => {
@@ -1770,8 +1831,8 @@ export default function Onboarding() {
 
   const portraitDisplayUrl = useMemo(() => {
     const src = pickOnboardingFacePreviewSrc({
-      localPersisted: portraitLocalPreviewUrl,
-      fileObjectUrl: portraitPreviewUrl,
+      localPersisted: null,
+      fileObjectUrl: null,
       remoteResolved: portraitDisplayResolved,
       portraitSavedUrl,
       profilePortraitUrl:
@@ -1785,8 +1846,6 @@ export default function Onboarding() {
     if (!src && directFaceUrl) return directFaceUrl;
     return src;
   }, [
-    portraitLocalPreviewUrl,
-    portraitPreviewUrl,
     portraitDisplayResolved,
     portraitSavedUrl,
     profileRow?.portrait_url,
@@ -1797,21 +1856,13 @@ export default function Onboarding() {
   const bodyDisplayUrl = useMemo(
     () =>
       pickOnboardingPhotoPreviewSrc(
-        bodyLocalPreviewUrl,
-        bodyPreviewUrl,
+        null,
+        null,
         bodyDisplayResolved,
         isDirectHttpPhotoPreviewSrc(bodySavedUrl) ? bodySavedUrl.trim() : null,
       ),
-    [bodyLocalPreviewUrl, bodyPreviewUrl, bodyDisplayResolved, bodySavedUrl],
+    [bodyDisplayResolved, bodySavedUrl],
   );
-
-  useEffect(() => {
-    setPortraitPreviewLoadFailed(false);
-  }, [portraitDisplayUrl]);
-
-  useEffect(() => {
-    setBodyPreviewLoadFailed(false);
-  }, [bodyDisplayUrl]);
 
   useEffect(() => {
     if (portraitDisplayUrl?.startsWith("blob:")) {
@@ -1872,15 +1923,6 @@ export default function Onboarding() {
     profile,
   ]);
 
-  useEffect(() => {
-    return () => {
-      revokeObjectUrlSafe(portraitPreviewUrl);
-      revokeObjectUrlSafe(bodyPreviewUrl);
-      revokeObjectUrlSafe(portraitLocalPreviewUrl);
-      revokeObjectUrlSafe(bodyLocalPreviewUrl);
-    };
-  }, [portraitPreviewUrl, bodyPreviewUrl, portraitLocalPreviewUrl, bodyLocalPreviewUrl]);
-
   /** Après un submit refusé, `handleSubmit` remplit `stepHint` ; purger quand l’utilisateur corrige la dernière étape. */
   useEffect(() => {
     if (step !== TOTAL_STEPS) return;
@@ -1917,25 +1959,41 @@ export default function Onboarding() {
     if (import.meta.env.DEV) console.log("SELECTED_SPORTS", selectedSports.map((s) => s.name));
   }, [selectedSports]);
 
-  const onboardingPortraitSavedOk = portraitSavedUrl.trim() !== "";
-  const onboardingBodySavedOk = bodySavedUrl.trim() !== "";
   const onboardingPhotosCanProceed =
-    onboardingPortraitSavedOk && onboardingBodySavedOk && photoUploadingKind === null;
+    onboardingGalleryPhotosFullyPersisted(photoGallerySavedUrls) &&
+    photoUploadingSlotIndex === null;
+
+  function handlePhotoGallerySavedUrlsChange(urls: string[]): void {
+    setPhotoGallerySavedUrls(urls);
+    setPortraitSavedUrl(urls[0]?.trim() ?? "");
+    setBodySavedUrl(urls[1]?.trim() ?? "");
+    if (import.meta.env.DEV) {
+      console.info("[ONBOARDING_PROGRESS] photos_saved", {
+        count: countPersistedGalleryPhotos(urls),
+      });
+    }
+  }
 
   useEffect(() => {
-    if (step !== 9 || !onboardingPhotosCanProceed || photoUploadingKind !== null) return;
+    if (step !== 9 || !onboardingPhotosCanProceed || photoUploadingSlotIndex !== null) return;
     setPhotoStepError((prev) => {
       if (!prev) return prev;
       if (prev === t("onboarding_photo_upload_progress")) return prev;
       return null;
     });
-  }, [step, onboardingPhotosCanProceed, photoUploadingKind, t]);
+  }, [step, onboardingPhotosCanProceed, photoUploadingSlotIndex, t]);
+
+  const { scrollRef, footerKeyboardStyle } = useOnboardingKeyboardForm();
 
   if (authLoading || !isAuthInitialized) {
     return <SplashScreen />;
   }
 
   if (user?.id && (isProfileLoading || profile == null)) {
+    return <SplashScreen />;
+  }
+
+  if (user?.id && !isProfileComplete && !onboardingStepReady) {
     return <SplashScreen />;
   }
 
@@ -1991,9 +2049,8 @@ export default function Onboarding() {
     selectedSportIds.length <= 3 &&
     selectedSportIds.every((id) => hasValidSportPracticeLevel(sportLevelsById[String(id)])) &&
     openToAdaptedPractice !== "" &&
-    (portraitSavedUrl.trim() !== "") &&
-    (bodySavedUrl.trim() !== "") &&
-    photoUploadingKind === null &&
+    onboardingGalleryPhotosFullyPersisted(photoGallerySavedUrls) &&
+    photoUploadingSlotIndex === null &&
     confirm18 &&
     acceptTerms;
 
@@ -2019,8 +2076,14 @@ export default function Onboarding() {
     if (openToAdaptedPractice === "") {
       return t("onboarding_err_adapted_openness");
     }
-    if (portraitSavedUrl.trim() === "") return t("onboarding_err_photos_both");
-    if (bodySavedUrl.trim() === "") return t("onboarding_err_photos_both");
+    if (!onboardingGalleryPhotosFullyPersisted(photoGallerySavedUrls)) {
+      return countPersistedGalleryPhotos(photoGallerySavedUrls) === 0
+        ? t("onboarding_err_photos_both")
+        : t("onboarding_photo_err_one_missing");
+    }
+    if (photoUploadingSlotIndex !== null) {
+      return t("onboarding_photo_upload_progress");
+    }
     if (!confirm18) return t("onboarding_err_confirm_18");
     if (!acceptTerms) return t("onboarding_err_terms");
     return null;
@@ -2046,8 +2109,8 @@ export default function Onboarding() {
     sportLevelsById,
     portraitSavedUrl,
     bodySavedUrl,
-    hasPortraitFile: portraitFile != null,
-    hasBodyFile: bodyFile != null,
+    hasPortraitFile: false,
+    hasBodyFile: false,
     confirm18,
     acceptTerms,
     openToAdaptedPractice,
@@ -2068,9 +2131,9 @@ export default function Onboarding() {
     sportLevelsById,
     openToAdaptedPractice,
     portraitSavedUrl,
-    portraitFile,
+    portraitFile: null,
     bodySavedUrl,
-    bodyFile,
+    bodyFile: null,
     confirm18,
     acceptTerms,
   });
@@ -2107,246 +2170,6 @@ export default function Onboarding() {
       }
       return [...withoutAll, value];
     });
-  }
-
-  async function persistOnboardingPhotoInProfile(
-    userId: string,
-    kind: "portrait" | "body",
-    publicUrl: string
-  ): Promise<Record<string, unknown>> {
-    const storedRef = normalizeProfilePhotoStoredRef(publicUrl, supabase).trim();
-    if (!storedRef) {
-      throw new Error("photo_url_empty");
-    }
-
-    console.log("[Onboarding] persistOnboardingPhotoInProfile", {
-      userId,
-      kind,
-      storedRefPrefix: storedRef.slice(0, 96),
-    });
-
-    SPLovePhotoLog.urlGenerated({
-      source: "Onboarding.persistOnboardingPhotoInProfile",
-      userId,
-      slot: kind === "portrait" ? "portrait" : "activity",
-      storedRef,
-      displayUrl: storedRef,
-    });
-
-    const payload: Record<string, unknown> = {
-      id: userId,
-      updated_at: new Date().toISOString(),
-      ...(kind === "portrait"
-        ? {
-            portrait_url: storedRef,
-            avatar_url: storedRef,
-            main_photo_url: storedRef,
-            portrait_path: storedRef,
-          }
-        : {
-            fullbody_url: storedRef,
-            photo2_path: storedRef,
-            activity_photo_path: storedRef,
-            fullbody_path: storedRef,
-          }),
-    };
-
-    if (kind === "body") {
-      const portraitRef = normalizeProfilePhotoStoredRef(portraitSavedUrl, supabase).trim();
-      payload.main_photo_url = portraitRef || storedRef;
-    }
-
-    PhotoFlowLog.profileSavePayload({
-      userId,
-      source: "Onboarding.persistOnboardingPhotoInProfile",
-      operation: "upsert",
-      payload,
-    });
-
-    const { data: profileUpdateData, error: profileUpdateError } = await supabase
-      .from("profiles")
-      .upsert(payload, { onConflict: "id" })
-      .select(PHOTO_FLOW_READBACK_SELECT)
-      .maybeSingle();
-
-    if (profileUpdateError) {
-      SPLovePhotoLog.dbSaveError({
-        source: "Onboarding.persistOnboardingPhotoInProfile",
-        userId,
-        slot: kind === "portrait" ? "portrait" : "activity",
-        storedRef,
-        error: profileUpdateError.message,
-      });
-      PhotoFlowLog.profileReadback({
-        userId,
-        source: "Onboarding.persistOnboardingPhotoInProfile",
-        error: profileUpdateError.message,
-      });
-      throw profileUpdateError;
-    }
-    SPLovePhotoLog.dbSaveSuccess({
-      source: "Onboarding.persistOnboardingPhotoInProfile",
-      userId,
-      slot: kind === "portrait" ? "portrait" : "activity",
-      storedRef,
-      profileRow: (profileUpdateData ?? payload) as Record<string, unknown>,
-    });
-    const savedRow = (profileUpdateData ?? payload) as Record<string, unknown>;
-    PhotoFlowLog.profileReadback({
-      userId,
-      source: "Onboarding.persistOnboardingPhotoInProfile",
-      row: savedRow,
-    });
-    PhotoFlowLog.savedToProfile({
-      userId,
-      profileId: userId,
-      photoField:
-        kind === "portrait"
-          ? "portrait_url"
-          : "fullbody_url",
-      storedRef,
-      main_photo_url:
-        typeof savedRow.main_photo_url === "string" ? savedRow.main_photo_url : null,
-      portrait_url:
-        typeof savedRow.portrait_url === "string" ? savedRow.portrait_url : null,
-    });
-    clearProfilePhotoResolutionCache();
-    return savedRow;
-  }
-
-  async function assignPhotoFile(
-    file: File | null | undefined,
-    kind: "portrait" | "body"
-  ): Promise<void> {
-    if (!file) return;
-    setStepHint(null);
-    setPhotoStepError(null);
-    setError(null);
-    if (!PHOTO_ACCEPT_MIMES.has(file.type)) {
-      setPhotoStepError(t("onboarding_photo_err_format"));
-      return;
-    }
-    if (file.size > PHOTO_MAX_BYTES) {
-      setPhotoStepError(t("onboarding_photo_err_too_large"));
-      return;
-    }
-    if (!user?.id) {
-      setPhotoStepError(t("photo_error"));
-      return;
-    }
-
-    if (kind === "portrait") setPortraitFile(file);
-    else setBodyFile(file);
-
-    const localPreviewUrl = URL.createObjectURL(file);
-    PhotoFlowLog.localPhotoSelected({
-      userId: user.id,
-      slot: kind === "portrait" ? "portrait" : "activity",
-      fileName: file.name,
-      fileSize: file.size,
-      fileType: file.type,
-      localPreviewUrl,
-    });
-    if (kind === "portrait") {
-      setPortraitLocalPreviewUrl((prev) => {
-        revokeObjectUrlSafe(prev);
-        return localPreviewUrl;
-      });
-      setPortraitPreviewLoadFailed(false);
-    } else {
-      setBodyLocalPreviewUrl((prev) => {
-        revokeObjectUrlSafe(prev);
-        return localPreviewUrl;
-      });
-      setBodyPreviewLoadFailed(false);
-    }
-    setPhotoUploadingKind(kind);
-
-    try {
-      const slot = kind === "portrait" ? "portrait" : "activity";
-      const uploaded = await uploadProfilePhoto(supabase, user.id, file, slot);
-      const savedRow = await persistOnboardingPhotoInProfile(user.id, kind, uploaded.storedRef);
-      if (savedRow) {
-        commitProfileRow(
-          mergeProfileScreenRowPreservingPhotos(
-            (profile ?? { id: user.id }) as Record<string, unknown>,
-            savedRow,
-          ),
-        );
-      }
-      if (kind === "portrait") {
-        setPortraitSavedUrl(uploaded.storedRef);
-        if (isSafePhotoPreviewSrc(uploaded.displayUrl)) {
-          writePortraitDisplayResolved(uploaded.displayUrl, "assignPhotoFile.upload.displayUrl");
-          console.log("PHOTO_PREVIEW_REMOTE_OK", {
-            slot: "face",
-            facePhotoUrl: uploaded.publicUrl,
-            phase: "upload",
-          });
-        }
-        setPortraitFile(null);
-        console.log("[profilePhoto] facePhotoUrl", {
-          facePhotoUrl: uploaded.publicUrl,
-          displayUrl: uploaded.displayUrl.slice(0, 80),
-        });
-      } else {
-        setBodySavedUrl(uploaded.storedRef);
-        if (isSafePhotoPreviewSrc(uploaded.displayUrl)) {
-          writeBodyDisplayResolved(uploaded.displayUrl, "assignPhotoFile.upload.displayUrl");
-          console.log("PHOTO_PREVIEW_REMOTE_OK", {
-            slot: "activity",
-            activityPhotoUrl: uploaded.publicUrl,
-            phase: "upload",
-          });
-        }
-        setBodyFile(null);
-        console.log("[profilePhoto] activityPhotoUrl", {
-          activityPhotoUrl: uploaded.publicUrl,
-          displayUrl: uploaded.displayUrl.slice(0, 80),
-        });
-      }
-      await saveOnboardingDraft(
-        step,
-        kind === "portrait"
-          ? { portraitUrl: uploaded.storedRef }
-          : { fullbodyUrl: uploaded.storedRef },
-      );
-    } catch (uploadErr) {
-      const errMsg = uploadErr instanceof Error ? uploadErr.message : String(uploadErr);
-      PhotoFlowLog.uploadResult({
-        userId: user.id,
-        slot: kind === "portrait" ? "portrait" : "activity",
-        ok: false,
-        error: errMsg,
-      });
-      console.error("[profilePhoto] upload_error", {
-        kind,
-        error: errMsg,
-      });
-      logDetailedError("onboarding immediate photo upload", uploadErr, { kind });
-      if (kind === "portrait") {
-        setPortraitFile(null);
-        setPortraitSavedUrl("");
-        writePortraitDisplayResolved(null, "assignPhotoFile.upload_error.clear", { allowClear: true });
-        setPortraitLocalPreviewUrl((prev) => {
-          revokeObjectUrlSafe(prev);
-          return null;
-        });
-        setPortraitPreviewLoadFailed(false);
-      } else {
-        setBodyFile(null);
-        setBodySavedUrl("");
-        writeBodyDisplayResolved(null, "assignPhotoFile.upload_error.clear", { allowClear: true });
-        setBodyLocalPreviewUrl((prev) => {
-          revokeObjectUrlSafe(prev);
-          return null;
-        });
-        setBodyPreviewLoadFailed(false);
-      }
-      setPhotoStepError(t("photo_error"));
-    } finally {
-      setPhotoUploadingKind(null);
-    }
   }
 
   async function resolveSelectedSportIdsForPersistence(): Promise<(string | number)[]> {
@@ -2460,16 +2283,16 @@ export default function Onboarding() {
       return true;
     }
     if (current === 9) {
-      if (photoUploadingKind !== null) {
+      if (photoUploadingSlotIndex !== null) {
         setPhotoStepError(t("onboarding_photo_upload_progress"));
         return false;
       }
-      const photoCount = countOnboardingPhotoSlots(portraitSavedUrl, bodySavedUrl);
+      const photoCount = countPersistedGalleryPhotos(photoGallerySavedUrls);
       if (photoCount === 0) {
         setPhotoStepError(t("onboarding_photo_err_none"));
         return false;
       }
-      if (photoCount === 1) {
+      if (photoCount < 2) {
         setPhotoStepError(t("onboarding_photo_err_one_missing"));
         return false;
       }
@@ -2499,7 +2322,7 @@ export default function Onboarding() {
   }
 
   async function goNext() {
-    if (photoStepDraftSaving) return;
+    if (photoStepDraftSaving || stepAdvanceSaving) return;
     if (authLoading || !user?.id) {
       console.warn("[Onboarding] next step blocked", {
         reason: authLoading ? "authLoading" : "no user",
@@ -2513,8 +2336,13 @@ export default function Onboarding() {
           setStepHint(t("onboarding_err_first_name"));
           return;
         }
-        setStep1SubStep(1);
-        await saveOnboardingDraft(1);
+        setStepAdvanceSaving(true);
+        try {
+          setStep1SubStep(1);
+          await persistOnboardingStepProgress(1, 0);
+        } finally {
+          setStepAdvanceSaving(false);
+        }
         return;
       }
       if (step1SubStep === 1) {
@@ -2530,8 +2358,13 @@ export default function Onboarding() {
           setStepHint(t("onboarding_err_age"));
           return;
         }
-        setStep1SubStep(2);
-        await saveOnboardingDraft(1);
+        setStepAdvanceSaving(true);
+        try {
+          setStep1SubStep(2);
+          await persistOnboardingStepProgress(1, 1);
+        } finally {
+          setStepAdvanceSaving(false);
+        }
         return;
       }
       if (step1SubStep === 2) {
@@ -2548,13 +2381,23 @@ export default function Onboarding() {
           setStepHint(t("profile_age_prefs_invalid"));
           return;
         }
-        setStep1SubStep(3);
-        await saveOnboardingDraft(1);
+        setStepAdvanceSaving(true);
+        try {
+          setStep1SubStep(3);
+          await persistOnboardingStepProgress(1, 2);
+        } finally {
+          setStepAdvanceSaving(false);
+        }
         return;
       }
       if (step1SubStep === 3) {
-        setStep1SubStep(4);
-        await saveOnboardingDraft(1);
+        setStepAdvanceSaving(true);
+        try {
+          setStep1SubStep(4);
+          await persistOnboardingStepProgress(1, 3);
+        } finally {
+          setStepAdvanceSaving(false);
+        }
         return;
       }
     }
@@ -2574,7 +2417,7 @@ export default function Onboarding() {
       }
     }
     if (!validateStep(step, undefined)) return;
-    if (step === 9 && photoUploadingKind !== null) {
+    if (step === 9 && photoUploadingSlotIndex !== null) {
       setPhotoStepError(t("onboarding_photo_upload_progress"));
       return;
     }
@@ -2586,12 +2429,15 @@ export default function Onboarding() {
     if (step !== 9) setPhotoStepError(null);
     setModerationSuccessNote(null);
     const stepBeforeSave = step;
+    setStepAdvanceSaving(true);
     if (stepBeforeSave === 9) setPhotoStepDraftSaving(true);
     try {
-      await saveOnboardingDraft(stepBeforeSave);
+      const validatedStep1SubStep = stepBeforeSave === 1 ? 4 : step1SubStep;
+      await persistOnboardingStepProgress(stepBeforeSave, validatedStep1SubStep);
       if (stepBeforeSave === 1) setStep1SubStep(0);
       setStep((s) => Math.min(TOTAL_STEPS, s + 1));
     } finally {
+      setStepAdvanceSaving(false);
       if (stepBeforeSave === 9) setPhotoStepDraftSaving(false);
     }
   }
@@ -2691,15 +2537,19 @@ export default function Onboarding() {
         return;
       }
     }
-    if ((portraitSavedUrl.trim() === "" || bodySavedUrl.trim() === "") && photoUploadingKind !== null) {
+    if (
+      (photoGallerySavedUrls.every((u) => !u.trim()) ||
+        !onboardingGalleryPhotosFullyPersisted(photoGallerySavedUrls)) &&
+      photoUploadingSlotIndex !== null
+    ) {
       onboardingSubmitInFlightRef.current = false;
       setPhotoStepError(t("onboarding_photo_upload_progress"));
       setStep(9);
       return;
     }
-    if (!onboardingPhotosFullyPersisted(portraitSavedUrl, bodySavedUrl)) {
+    if (!onboardingGalleryPhotosFullyPersisted(photoGallerySavedUrls)) {
       onboardingSubmitInFlightRef.current = false;
-      const submitPhotoCount = countOnboardingPhotoSlots(portraitSavedUrl, bodySavedUrl);
+      const submitPhotoCount = countPersistedGalleryPhotos(photoGallerySavedUrls);
       setPhotoStepError(
         submitPhotoCount === 0
           ? t("onboarding_photo_err_none")
@@ -2737,107 +2587,103 @@ export default function Onboarding() {
         selectedSportsCount: selectedSportIds.length,
       });
 
-      let portraitUrl: string = normalizeProfilePhotoStoredRef(portraitSavedUrl, supabase);
-      let fullbodyUrl: string = normalizeProfilePhotoStoredRef(bodySavedUrl, supabase);
+      let portraitUrl: string = normalizeProfilePhotoStoredRef(
+        photoGallerySavedUrls[0]?.trim() || portraitSavedUrl,
+        supabase,
+      );
+      let fullbodyUrl: string = normalizeProfilePhotoStoredRef(
+        photoGallerySavedUrls[1]?.trim() || bodySavedUrl,
+        supabase,
+      );
       try {
-        if (portraitFile) {
-          console.log("[Onboarding submit] start: upload photo portrait");
-          const uploadedPortrait = await uploadProfilePhoto(
-            supabase,
-            authUserId,
-            portraitFile,
-            "portrait",
-          );
-          portraitUrl = uploadedPortrait.storedRef;
-          setPortraitSavedUrl(portraitUrl);
-          writePortraitDisplayResolved(uploadedPortrait.displayUrl, "handleSubmit.upload.portrait");
-          console.log("[profilePhoto] facePhotoUrl", { facePhotoUrl: portraitUrl });
-        }
-        if (bodyFile) {
-          console.log("[Onboarding submit] start: upload photo fullbody");
-          const uploadedBody = await uploadProfilePhoto(supabase, authUserId, bodyFile, "activity");
-          fullbodyUrl = uploadedBody.storedRef;
-          setBodySavedUrl(fullbodyUrl);
-          writeBodyDisplayResolved(uploadedBody.displayUrl, "handleSubmit.upload.activity");
-          console.log("[profilePhoto] activityPhotoUrl", { activityPhotoUrl: fullbodyUrl });
-        }
         if (!portraitUrl.trim() || !fullbodyUrl.trim()) {
           console.error("[profilePhoto] submit_missing_urls", {
             facePhotoUrl: portraitUrl || null,
             activityPhotoUrl: fullbodyUrl || null,
+            gallerySavedCount: countPersistedGalleryPhotos(photoGallerySavedUrls),
           });
           throw new Error("photos_not_saved");
         }
 
-        const afterUploadPhotos = await ensureOnboardingPhotosPersistedWithReadback(
+        const galleryPersist = await ensureOnboardingGalleryPersistedWithReadback(
+          supabase,
           authUserId,
-          portraitUrl,
-          fullbodyUrl,
-          "Onboarding.submit.afterUpload",
+          photoGallerySavedUrls,
+          { source: "Onboarding.submit.preModeration", syncExtraGalleryColumns: true },
         );
-        if (!afterUploadPhotos.ok) {
-          throw new Error("photos_not_persisted_after_upload");
+        if (!galleryPersist.ok) {
+          console.error("[profilePhoto] gallery_persist_failed", {
+            ...galleryPersist,
+            gallerySavedCount: countPersistedGalleryPhotos(photoGallerySavedUrls),
+          });
+          throw new Error(galleryPersist.error);
         }
+        portraitUrl = normalizeProfilePhotoStoredRef(
+          orderedPhotoRefsFromProfileRow(galleryPersist.row)[0]?.trim() || portraitUrl,
+          supabase,
+        );
+        fullbodyUrl = normalizeProfilePhotoStoredRef(
+          orderedPhotoRefsFromProfileRow(galleryPersist.row)[1]?.trim() || fullbodyUrl,
+          supabase,
+        );
       } catch (uploadErr) {
         console.error("[profilePhoto] upload_error", {
           error: uploadErr instanceof Error ? uploadErr.message : uploadErr,
+          gallerySavedCount: countPersistedGalleryPhotos(photoGallerySavedUrls),
         });
         logDetailedError("upload photos", uploadErr);
         setError(t("photo_error"));
         return;
       }
 
-      let slot1Status: PhotoModerationStatus = "approved";
-      let slot2Status: PhotoModerationStatus = "approved";
+      let slot1Status: PhotoModerationStatus | "pending" = "pending";
+      let slot2Status: PhotoModerationStatus | "pending" = "pending";
       let moderationRejected = false;
       let moderationUiReason: string | null = null;
 
-      if (!PHOTO_VERIFICATION_PLACEHOLDER) {
-        const path1 = profilePhotoStoragePathFromPublicUrl(portraitUrl);
-        const path2 = profilePhotoStoragePathFromPublicUrl(fullbodyUrl);
-        if (!path1 || !path2) {
-          setLoading(false);
-          setError(t("onboarding_error_photo_moderation_prep"));
-          return;
-        }
-        const m1 = await invokeModeratePhoto({
-          userId: authUserId,
-          photoSlot: 1,
-          storagePath: path1,
-        });
-        if (m1.error || !m1.data?.status) {
-          setLoading(false);
-          logDetailedError("photo moderation slot 1", m1.error ?? new Error("status missing"), {
-            response: m1,
-          });
-          setError(t("onboarding_error_photo_moderation_unavailable"));
-          return;
-        }
-        slot1Status = m1.data.status;
-        const m2 = await invokeModeratePhoto({
-          userId: authUserId,
-          photoSlot: 2,
-          storagePath: path2,
-        });
-        if (m2.error || !m2.data?.status) {
-          setLoading(false);
-          logDetailedError("photo moderation slot 2", m2.error ?? new Error("status missing"), {
-            response: m2,
-          });
-          setError(t("onboarding_error_photo_moderation_unavailable"));
-          return;
-        }
-        slot2Status = m2.data.status;
-        moderationRejected = slot1Status === "rejected" || slot2Status === "rejected";
-        if (moderationRejected) {
-          moderationUiReason =
-            slot1Status === "rejected"
-              ? (m1.data.ui_reason_code ?? null)
-              : (m2.data.ui_reason_code ?? null);
-        }
+      const path1 = profilePhotoStoragePathFromPublicUrl(portraitUrl);
+      const path2 = profilePhotoStoragePathFromPublicUrl(fullbodyUrl);
+      if (!path1 || !path2) {
+        setLoading(false);
+        setError(t("onboarding_error_photo_moderation_prep"));
+        return;
       }
-
-      const locSourceResolved: "manual" | "device" = obLocSource ?? "manual";
+      const m1 = await invokeModeratePhoto({
+        userId: authUserId,
+        photoSlot: 1,
+        storagePath: path1,
+      });
+      if (m1.error || !m1.data?.status) {
+        setLoading(false);
+        logDetailedError("photo moderation slot 1", m1.error ?? new Error("status missing"), {
+          response: m1,
+        });
+        setError(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      slot1Status = m1.data.status;
+      const m2 = await invokeModeratePhoto({
+        userId: authUserId,
+        photoSlot: 2,
+        storagePath: path2,
+      });
+      if (m2.error || !m2.data?.status) {
+        setLoading(false);
+        logDetailedError("photo moderation slot 2", m2.error ?? new Error("status missing"), {
+          response: m2,
+        });
+        setError(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      slot2Status = m2.data.status;
+      const moderationDecision = decideOnboardingModeration(slot1Status, slot2Status);
+      moderationRejected = moderationDecision === "rejected";
+      if (moderationRejected) {
+        moderationUiReason =
+          slot1Status === "rejected"
+            ? (m1.data.ui_reason_code ?? null)
+            : (m2.data.ui_reason_code ?? null);
+      }
 
       const submitCityFinal = normalizeProfileCityForStorage(obLocCity);
       const pairOk =
@@ -2861,18 +2707,16 @@ export default function Onboarding() {
         return;
       }
 
-      const moderationAllowsComplete = PHOTO_VERIFICATION_PLACEHOLDER || !moderationRejected;
-
       let moderationBanner: string | null = null;
-      if (!PHOTO_VERIFICATION_PLACEHOLDER && moderationAllowsComplete) {
+      if (!moderationRejected) {
         moderationBanner =
-          slot1Status === "pending_review" || slot2Status === "pending_review"
+          moderationDecision === "pending"
             ? t("onboarding_moderation_pending_banner")
             : t("onboarding_moderation_approved_banner");
       }
       setModerationSuccessNote(moderationBanner);
 
-      /** `canSubmit` + étapes locales ont déjà validé le formulaire ; on aligne toujours les trois flags métier finaux. */
+      /** `canSubmit` + étapes locales ont déjà validé le formulaire ; les flags finaux restent false jusqu'à l'approbation serveur des deux photos. */
       const nowIso = new Date().toISOString();
       const intentDbValue = dbIntentFromUiIntent(intent);
 
@@ -2892,12 +2736,14 @@ export default function Onboarding() {
         looking_for: serializeInterestedInValues(interestedIn),
         intent: intentDbValue,
         meet_pref: intentDbValue,
-        city: submitCityFinal,
-        latitude: submitLatFinal,
-        longitude: submitLngFinal,
         discovery_radius_km: obLocRadiusKm,
-        location_source: locSourceResolved,
-        location_updated_at: nowIso,
+        ...buildConfirmedLocationPatch({
+          city: submitCityFinal,
+          latitude: submitLatFinal,
+          longitude: submitLngFinal,
+          radiusKm: obLocRadiusKm,
+          source: obLocSource,
+        }),
         sport_time: sportTime || null,
         sport_intensity: sportIntensity || null,
         meet_vibe: null,
@@ -2909,7 +2755,7 @@ export default function Onboarding() {
         onboarding_sports_with_level_count: selectedSportIds.filter((id) =>
           hasValidSportPracticeLevel(sportLevelsById[String(id)]),
         ).length,
-        sport_match_preference: sportMatchPreference,
+        sport_match_preference: normalizeOnboardingSportMatchPreference(sportMatchPreference),
         needs_adapted_activities: needsAdaptedActivitiesForDb(adaptedAmenagements),
         open_to_adapted_activities: openToAdaptedPractice || null,
         portrait_url: portraitUrl,
@@ -2918,11 +2764,21 @@ export default function Onboarding() {
         profile_completed: false,
         onboarding_completed: false,
         onboarding_done: false,
-        accepted_terms_at: acceptTerms ? nowIso : null,
-        accepted_privacy_at: acceptTerms ? nowIso : null,
+        ...(acceptTerms ? buildLegalAcceptancePayload(nowIso) : {
+          accepted_terms_at: null,
+          accepted_privacy_at: null,
+          accepted_terms_version: null,
+          accepted_privacy_version: null,
+        }),
         updated_at: nowIso,
         language,
       };
+      mergeOnboardingGalleryPayloadIntoProfilePayload(
+        profilePayloadBase,
+        authUserId,
+        photoGallerySavedUrls,
+        supabase,
+      );
 
       logValidationDiagnostics("before_preSubmit_audit", {
         profilePayloadForAudit: profilePayloadBase,
@@ -2952,14 +2808,10 @@ export default function Onboarding() {
         return;
       }
 
-      const completionFlags = computeStrictCompletionFlags(
-        profilePayloadBase,
-        selectedSportIds.length,
-      );
-      const profilePayload: Record<string, unknown> = {
+      const profilePayload: Record<string, unknown> = omitClientPhotoModerationFields({
         ...profilePayloadBase,
-        ...completionFlags,
-      };
+        ...onboardingSubmitIncompleteFlags(),
+      });
 
       OnboardingFlowLog.finalSubmitPayload({
         id: authUserId,
@@ -2967,12 +2819,7 @@ export default function Onboarding() {
         onboarding_step: "completed",
       });
 
-      if (PHOTO_VERIFICATION_PLACEHOLDER) {
-        profilePayload.photo1_status = "approved";
-        profilePayload.photo2_status = "approved";
-      }
-
-      if (!PHOTO_VERIFICATION_PLACEHOLDER && moderationRejected) {
+      if (moderationRejected) {
         const detail = photoModerationRejectedDetail(moderationUiReason);
         setPhotoStepError(
           detail
@@ -2988,7 +2835,14 @@ export default function Onboarding() {
         };
         let { error: bailErr } = await supabase
           .from("profiles")
-          .upsert({ ...failPayload, id: authUserId }, { onConflict: "id" });
+          .upsert(
+            {
+              ...omitClientPhotoModerationFields(failPayload),
+              ...onboardingSubmitIncompleteFlags(),
+              id: authUserId,
+            },
+            { onConflict: "id" },
+          );
         if (bailErr) {
           const missingColumns = getMissingOptionalProfileColumns(bailErr);
           if (missingColumns.length > 0) {
@@ -3000,7 +2854,14 @@ export default function Onboarding() {
             const failPayloadFallback = stripOptionalProfileColumnsFromPayload(failPayload, missingColumns);
             ({ error: bailErr } = await supabase
               .from("profiles")
-              .upsert({ ...failPayloadFallback, id: authUserId }, { onConflict: "id" }));
+              .upsert(
+                {
+                  ...omitClientPhotoModerationFields(failPayloadFallback),
+                  ...onboardingSubmitIncompleteFlags(),
+                  id: authUserId,
+                },
+                { onConflict: "id" },
+              ));
           }
         }
         if (bailErr) {
@@ -3052,7 +2913,8 @@ export default function Onboarding() {
           .from("profiles")
           .upsert(
             {
-              ...payloadForUpsert,
+              ...omitClientPhotoModerationFields(payloadForUpsert),
+              ...onboardingSubmitIncompleteFlags(),
               id: authUserId,
             },
             { onConflict: "id" }
@@ -3107,7 +2969,8 @@ export default function Onboarding() {
           });
           const upsertOnlyCheck = await supabase.from("profiles").upsert(
             {
-              ...payloadForUpsert,
+              ...omitClientPhotoModerationFields(payloadForUpsert),
+              ...onboardingSubmitIncompleteFlags(),
               id: authUserId,
             },
             { onConflict: "id" }
@@ -3212,25 +3075,14 @@ export default function Onboarding() {
         return;
       }
 
-      const postUpsertPhotos = await ensureOnboardingPhotosPersistedWithReadback(
-        authUserId,
-        portraitUrl,
-        fullbodyUrl,
-        "Onboarding.submit.postUpsert",
-      );
-      if (!postUpsertPhotos.ok) {
-        setError(t("photo_error"));
-        return;
-      }
-
-      const completionWrite = await ensureOnboardingCompletionInProfile(
+      const postUpsertPhotos = await ensureOnboardingGalleryPersistedWithReadback(
         supabase,
         authUserId,
-        acceptTerms ? nowIso : new Date().toISOString(),
-        "Onboarding.submit.postUpsert",
+        photoGallerySavedUrls,
+        { source: "Onboarding.submit.postUpsert", syncExtraGalleryColumns: true },
       );
-      if (completionWrite.error) {
-        console.error("[Onboarding submit] ensureOnboardingCompletionInProfile failed", completionWrite.error);
+      if (!postUpsertPhotos.ok) {
+        console.error("[profilePhoto] post_upsert_gallery_failed", postUpsertPhotos);
         setError(t("photo_error"));
         return;
       }
@@ -3293,6 +3145,30 @@ export default function Onboarding() {
         console.log("SPORTS_PERSIST_RESULT", { inserted: 0, ids: [], error: null });
       }
 
+      const storedAfterModeration = await supabase
+        .from("profiles")
+        .select("photo1_status, photo2_status, portrait_url, fullbody_url")
+        .eq("id", authUserId)
+        .maybeSingle();
+      const storedPhotoRow = (storedAfterModeration.data ?? null) as Record<string, unknown> | null;
+      if (!bothPrimaryPhotosApproved(storedPhotoRow)) {
+        setModerationSuccessNote(t("onboarding_moderation_pending_banner"));
+        await refetchProfile();
+        return;
+      }
+
+      const completionWrite = await ensureOnboardingCompletionInProfile(
+        supabase,
+        authUserId,
+        acceptTerms ? nowIso : new Date().toISOString(),
+        "Onboarding.submit.postUpsert",
+      );
+      if (completionWrite.error) {
+        console.error("[Onboarding submit] ensureOnboardingCompletionInProfile failed", completionWrite.error);
+        setError(t("onboarding_error_profile_gate"));
+        return;
+      }
+
       let profileReloadRow: Record<string, unknown> | null = null;
 
       async function reloadOnboardingProfileRow(): Promise<{
@@ -3318,13 +3194,14 @@ export default function Onboarding() {
         });
       } else if (firstReload.row && !profileRowHasCanonicalPhotos(firstReload.row)) {
         console.warn("[Onboarding submit] profile reload sans URLs photo — nouvelle écriture dédiée");
-        const reloadHealPhotos = await ensureOnboardingPhotosPersistedWithReadback(
+        const reloadHealPhotos = await ensureOnboardingGalleryPersistedWithReadback(
+          supabase,
           authUserId,
-          portraitUrl,
-          fullbodyUrl,
-          "Onboarding.submit.profileReloadHeal",
+          photoGallerySavedUrls,
+          { source: "Onboarding.submit.profileReloadHeal", syncExtraGalleryColumns: true },
         );
         if (!reloadHealPhotos.ok) {
+          console.error("[profilePhoto] profile_reload_heal_gallery_failed", reloadHealPhotos);
           setError(t("photo_error"));
           return;
         }
@@ -3455,8 +3332,14 @@ export default function Onboarding() {
         profile_completed: true,
         onboarding_completed: true,
         onboarding_done: true,
-        accepted_terms_at: acceptTerms ? nowIso : rowForCommit.accepted_terms_at,
-        accepted_privacy_at: acceptTerms ? nowIso : rowForCommit.accepted_privacy_at,
+        ...(acceptTerms
+          ? buildLegalAcceptancePayload(nowIso)
+          : {
+              accepted_terms_at: rowForCommit.accepted_terms_at,
+              accepted_privacy_at: rowForCommit.accepted_privacy_at,
+              accepted_terms_version: rowForCommit.accepted_terms_version,
+              accepted_privacy_version: rowForCommit.accepted_privacy_version,
+            }),
       });
 
       const reloadedAfterSubmit = await fetchProfileAfterOnboardingSubmit(supabase, authUserId);
@@ -3483,11 +3366,11 @@ export default function Onboarding() {
         }
       }
 
-      const preNavigatePhotos = await ensureOnboardingPhotosPersistedWithReadback(
+      const preNavigatePhotos = await ensureOnboardingGalleryPersistedWithReadback(
+        supabase,
         authUserId,
-        portraitUrl,
-        fullbodyUrl,
-        "Onboarding.submit.preNavigate",
+        photoGallerySavedUrls,
+        { source: "Onboarding.submit.preNavigate", syncExtraGalleryColumns: true },
       );
       if (!preNavigatePhotos.ok) {
         OnboardingFlowLog.redirectDecision({
@@ -3498,6 +3381,7 @@ export default function Onboarding() {
           onboarding_completed: rowForCommit.onboarding_completed === true,
           onboarding_done: rowForCommit.onboarding_done === true,
         });
+        console.error("[profilePhoto] pre_navigate_gallery_failed", preNavigatePhotos);
         setError(t("photo_error"));
         return;
       }
@@ -3623,12 +3507,14 @@ export default function Onboarding() {
         : "border-app-border bg-app-card text-app-text hover:border-app-border/90 hover:bg-app-bg/40"
     }`;
 
+  /** Retour masqué uniquement sur la toute première sous-étape (ÉTAPE 1/11 · 1/5). */
+  const showOnboardingBackButton = step > 1 || (step === 1 && step1SubStep > 0);
+
   return (
-    <div className="flex min-h-screen flex-col bg-app-bg font-sans">
-      <GlobalHeader variant="compact" />
-      <div className="flex flex-1 flex-col items-center px-5 pb-6 pt-2">
-        <div className="splove-onboarding-shell flex w-full max-w-md flex-1 flex-col overflow-hidden rounded-[1.35rem] bg-app-card shadow-[0_12px_48px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.06] sm:my-2 sm:max-h-[min(700px,calc(100vh-84px))]">
-          <div className="shrink-0 border-b border-app-border px-4 pb-4 pt-4 sm:px-5 sm:pb-5 sm:pt-5">
+    <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
+      <div className="mx-auto flex w-full max-w-md min-h-0 flex-1 flex-col px-4 pt-2 sm:px-5">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b border-app-border/60 pb-3 pt-1">
             <div
               className="mb-2 flex items-center justify-end"
               role="group"
@@ -3685,31 +3571,41 @@ export default function Onboarding() {
             <p className="mt-2 text-center text-[11px] font-semibold leading-snug text-app-muted">
               {t("onboarding_profile_fill_line", { pct: onboardingProfileFillPct })}
             </p>
+          </div>
 
-            <div className="mt-2.5 flex flex-col items-center">
-              <div className="flex max-w-full items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-app-bg ring-1 ring-app-border">
-                  <img
-                    src="/logo.png"
-                    alt={t("app_name")}
-                    className="h-8 w-8 max-h-full max-w-full object-contain opacity-[0.92]"
-                  />
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={step === TOTAL_STEPS ? handleSubmit : (e) => e.preventDefault()}
+          >
+            <div
+              ref={scrollRef}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-0 py-4 sm:py-5"
+              style={{ WebkitOverflowScrolling: "touch" }}
+            >
+              <div className="flex flex-col items-center">
+                <div className="flex max-w-full items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-app-bg ring-1 ring-app-border">
+                    <img
+                      src="/logo.png"
+                      alt={t("app_name")}
+                      className="h-8 w-8 max-h-full max-w-full object-contain opacity-[0.92]"
+                    />
+                  </div>
+                  <p
+                    className="truncate text-2xl font-bold tracking-tight sm:text-3xl sm:tracking-tight"
+                    style={{ color: BRAND_BG }}
+                  >
+                    SPLove
+                  </p>
                 </div>
-                <p
-                  className="truncate text-2xl font-bold tracking-tight sm:text-3xl sm:tracking-tight"
-                  style={{ color: BRAND_BG }}
-                >
-                  SPLove
-                </p>
+                {step > 3 ? (
+                  <p className="mt-0.5 text-center text-[10px] font-medium uppercase tracking-wide text-app-muted">
+                    {t("onboarding_header_profile_badge")}
+                  </p>
+                ) : null}
               </div>
-              {step <= 3 ? null : (
-                <p className="mt-0.5 text-center text-[10px] font-medium uppercase tracking-wide text-app-muted">
-                  {t("onboarding_header_profile_badge")}
-                </p>
-              )}
-            </div>
 
-            <h1 className="mt-5 text-center text-[1.28rem] font-bold leading-[1.22] tracking-tight text-app-text sm:text-xl">
+              <h1 className="mt-5 text-center text-[1.28rem] font-bold leading-[1.22] tracking-tight text-app-text sm:text-xl">
               {step === 1
                 ? t(
                     [
@@ -3760,13 +3656,7 @@ export default function Onboarding() {
                 ? t(`onboarding_pulse_step_1_micro_${step1SubStep}`)
                 : t(onboardingPulseKey(step))}
             </p>
-          </div>
 
-          <form
-            className="flex min-h-0 flex-1 flex-col"
-            onSubmit={step === TOTAL_STEPS ? handleSubmit : (e) => e.preventDefault()}
-          >
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={`${step}-${step === 1 ? step1SubStep : 0}`}
@@ -3774,7 +3664,7 @@ export default function Onboarding() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-                  className="will-change-[opacity,transform]"
+                  className="mt-6 will-change-[opacity,transform]"
                 >
               {step === 1 && (
                 <div className="space-y-9 pb-2 pt-1">
@@ -4056,6 +3946,7 @@ export default function Onboarding() {
                       </ul>
                     ) : null}
                     <p className="mt-2 text-xs leading-snug text-app-muted">{t("location_city_pick_list_helper")}</p>
+                    <p className="mt-2 text-xs leading-snug text-app-muted">{t("onboarding_manual_city_notice")}</p>
                   </div>
                   <div>
                     <label className={labelClassName} htmlFor="ob-loc-radius">
@@ -4292,7 +4183,7 @@ export default function Onboarding() {
 
               {step === 6 && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-3">
+                  <div className="grid grid-cols-1 gap-4">
                     {ONBOARDING_SPORT_MATCH_OPTIONS.map((opt) => {
                       const active = sportMatchPreference === opt.value;
                       return (
@@ -4301,7 +4192,7 @@ export default function Onboarding() {
                           type="button"
                           whileTap={{ scale: 0.985 }}
                           onClick={() => setSportMatchPreference(opt.value)}
-                          className={`${intentChoiceClass(active)} min-h-[56px] w-full text-left`}
+                          className={`${intentChoiceClass(active)} min-h-[64px] w-full text-left`}
                           style={
                             active
                               ? {
@@ -4438,219 +4329,25 @@ export default function Onboarding() {
                 </div>
               )}
 
-              {step === 9 && (
-                <div className="space-y-4">
-                  <p className="px-0.5 text-xs leading-snug text-app-muted">{t("onboarding_photo_help_hint")}</p>
-                  {photoStepDraftSaving ? (
-                    <p className="px-0.5 text-xs font-medium text-app-muted" aria-live="polite">
-                      {t("onboarding_photo_saving_persist")}
-                    </p>
-                  ) : photoUploadingKind ? (
-                    <p className="px-0.5 text-xs font-medium text-app-muted" aria-live="polite">
-                      {t("onboarding_photo_upload_progress")}
-                    </p>
-                  ) : null}
-                  {photoStepError && !photoUploadingKind && !photoStepDraftSaving ? (
-                    <p className="px-0.5 text-xs font-medium leading-snug" style={{ color: BRAND_BG }} role="alert">
-                      {photoStepError}
-                    </p>
-                  ) : null}
-
-                  <div className="space-y-3">
-                    <div>
-                      <span className={labelClassName}>{t("onboarding_photo_face")}</span>
-                      <p className="mb-1.5 text-[11px] text-app-muted">{t("onboarding_photo_face_hint")}</p>
-                      <input
-                        ref={portraitInputRef}
-                        id="ob-photo-portrait"
-                        type="file"
-                        accept="image/jpeg,image/png"
-                        className="sr-only"
-                        onChange={(e) => {
-                          void assignPhotoFile(e.target.files?.[0], "portrait");
-                          e.target.value = "";
-                        }}
-                      />
-                      <label
-                        htmlFor="ob-photo-portrait"
-                        className="flex cursor-pointer flex-col overflow-hidden rounded-2xl border-2 border-dashed border-app-border bg-app-bg/80 text-center transition hover:border-app-border"
-                      >
-                        {portraitDisplayUrl && !portraitPreviewLoadFailed ? (
-                          <img
-                            src={portraitDisplayUrl}
-                            alt={t("onboarding_photo_face_preview")}
-                            className="aspect-[3/4] w-full max-w-[280px] mx-auto object-cover"
-                            onLoad={(e) => {
-                              logPhotoTraceImgEvent(
-                                "onLoad",
-                                {
-                                  screen: "Onboarding",
-                                  component: "Onboarding.tsx",
-                                  userId: user?.id ?? null,
-                                  slot: "face",
-                                  srcReceived: portraitDisplayUrl,
-                                },
-                                e.currentTarget,
-                              );
-                              if (portraitDisplayUrl.startsWith("blob:")) {
-                                console.log("PHOTO_PREVIEW_LOCAL_OK", { slot: "face", phase: "render" });
-                                return;
-                              }
-                              console.log("PHOTO_PREVIEW_REMOTE_OK", {
-                                slot: "face",
-                                facePhotoUrl: portraitSavedUrl || null,
-                                phase: "render",
-                              });
-                            }}
-                            onError={(e) => {
-                              logPhotoTraceImgEvent(
-                                "onError",
-                                {
-                                  screen: "Onboarding",
-                                  component: "Onboarding.tsx",
-                                  userId: user?.id ?? null,
-                                  slot: "face",
-                                  srcReceived: portraitDisplayUrl,
-                                },
-                                e.currentTarget,
-                              );
-                              console.warn("PHOTO_PREVIEW_ERROR_FULL", {
-                                slot: "face",
-                                src: portraitDisplayUrl,
-                                srcHasRedacted: portraitDisplayUrl.includes("[redacted"),
-                                facePhotoUrl: portraitSavedUrl || null,
-                                hasLocalFallback: Boolean(
-                                  portraitLocalPreviewUrl || portraitPreviewUrl,
-                                ),
-                              });
-                              console.warn("[profilePhoto] preview_image_error", {
-                                slot: "face",
-                                src: portraitDisplayUrl,
-                                facePhotoUrl: portraitSavedUrl || null,
-                              });
-                              setPortraitPreviewLoadFailed(true);
-                            }}
-                          />
-                        ) : (
-                          <span className="flex aspect-[3/4] w-full max-w-[280px] mx-auto flex-col items-center justify-center gap-1 px-2 py-6">
-                            <span className="text-xs font-semibold text-app-text">{t("add_photo")}</span>
-                            <span className="text-[10px] text-app-muted">
-                              {t("onboarding_photo_formats_hint_png_jpg_only", { maxMb: ONBOARDING_PHOTO_MAX_MB })}
-                            </span>
-                          </span>
-                        )}
-                      </label>
-                      {portraitDisplayUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => portraitInputRef.current?.click()}
-                          className="mt-2 w-full max-w-[280px] mx-auto rounded-xl border border-app-border bg-app-card py-2.5 text-sm font-semibold text-app-text hover:bg-app-border"
-                        >
-                          {t("replace_photo")}
-                        </button>
-                      ) : null}
-                      {photoUploadingKind === "portrait" ? (
-                        <p className="mt-1 text-center text-[12px] font-medium text-app-muted">{t("onboarding_photo_upload_progress")}</p>
-                      ) : null}
-                    </div>
-
-                    <div>
-                      <span className={labelClassName}>{t("onboarding_photo_activity")}</span>
-                      <p className="mb-1.5 text-[11px] text-app-muted">{t("onboarding_photo_activity_hint")}</p>
-                      <input
-                        ref={bodyInputRef}
-                        id="ob-photo-body"
-                        type="file"
-                        accept="image/jpeg,image/png"
-                        className="sr-only"
-                        onChange={(e) => {
-                          void assignPhotoFile(e.target.files?.[0], "body");
-                          e.target.value = "";
-                        }}
-                      />
-                      <label
-                        htmlFor="ob-photo-body"
-                        className="flex cursor-pointer flex-col overflow-hidden rounded-2xl border-2 border-dashed border-app-border bg-app-bg/80 text-center transition hover:border-app-border"
-                      >
-                        {bodyDisplayUrl && !bodyPreviewLoadFailed ? (
-                          <img
-                            src={bodyDisplayUrl}
-                            alt={t("onboarding_photo_activity_preview")}
-                            className="aspect-[3/4] w-full max-w-[280px] mx-auto object-cover"
-                            onLoad={(e) => {
-                              logPhotoTraceImgEvent(
-                                "onLoad",
-                                {
-                                  screen: "Onboarding",
-                                  component: "Onboarding.tsx",
-                                  userId: user?.id ?? null,
-                                  slot: "activity",
-                                  srcReceived: bodyDisplayUrl,
-                                },
-                                e.currentTarget,
-                              );
-                              if (bodyDisplayUrl.startsWith("blob:")) {
-                                console.log("PHOTO_PREVIEW_LOCAL_OK", { slot: "activity", phase: "render" });
-                                return;
-                              }
-                              console.log("PHOTO_PREVIEW_REMOTE_OK", {
-                                slot: "activity",
-                                activityPhotoUrl: bodySavedUrl || null,
-                                phase: "render",
-                              });
-                            }}
-                            onError={(e) => {
-                              logPhotoTraceImgEvent(
-                                "onError",
-                                {
-                                  screen: "Onboarding",
-                                  component: "Onboarding.tsx",
-                                  userId: user?.id ?? null,
-                                  slot: "activity",
-                                  srcReceived: bodyDisplayUrl,
-                                },
-                                e.currentTarget,
-                              );
-                              console.warn("PHOTO_PREVIEW_ERROR_FULL", {
-                                slot: "activity",
-                                src: bodyDisplayUrl,
-                                srcHasRedacted: bodyDisplayUrl.includes("[redacted"),
-                                activityPhotoUrl: bodySavedUrl || null,
-                                hasLocalFallback: Boolean(bodyLocalPreviewUrl || bodyPreviewUrl),
-                              });
-                              console.warn("[profilePhoto] preview_image_error", {
-                                slot: "activity",
-                                src: bodyDisplayUrl,
-                                activityPhotoUrl: bodySavedUrl || null,
-                              });
-                              setBodyPreviewLoadFailed(true);
-                            }}
-                          />
-                        ) : (
-                          <span className="flex aspect-[3/4] w-full max-w-[280px] mx-auto flex-col items-center justify-center gap-1 px-2 py-6">
-                            <span className="text-xs font-semibold text-app-text">{t("add_photo")}</span>
-                            <span className="text-[10px] text-app-muted">
-                              {t("onboarding_photo_formats_hint_png_jpg_only", { maxMb: ONBOARDING_PHOTO_MAX_MB })}
-                            </span>
-                          </span>
-                        )}
-                      </label>
-                      {bodyDisplayUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => bodyInputRef.current?.click()}
-                          className="mt-2 w-full max-w-[280px] mx-auto rounded-xl border border-app-border bg-app-card py-2.5 text-sm font-semibold text-app-text hover:bg-app-border"
-                        >
-                          {t("replace_photo")}
-                        </button>
-                      ) : null}
-                      {photoUploadingKind === "body" ? (
-                        <p className="mt-1 text-center text-[12px] font-medium text-app-muted">{t("onboarding_photo_upload_progress")}</p>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              )}
+              {step === 9 && user?.id ? (
+                <OnboardingPhotoGalleryStep
+                  userId={user.id}
+                  savedUrls={photoGallerySavedUrls}
+                  onSavedUrlsChange={handlePhotoGallerySavedUrlsChange}
+                  uploadingSlotIndex={photoUploadingSlotIndex}
+                  onUploadingSlotChange={setPhotoUploadingSlotIndex}
+                  error={photoStepError}
+                  onError={setPhotoStepError}
+                  onPersistComplete={(row) => {
+                    commitProfileRow(
+                      mergeProfileScreenRowPreservingPhotos(
+                        (profile ?? { id: user.id }) as Record<string, unknown>,
+                        row,
+                      ),
+                    );
+                  }}
+                />
+              ) : null}
 
               {step === 10 && (
                 <div className="space-y-3">
@@ -4746,51 +4443,53 @@ export default function Onboarding() {
               )}
             </div>
 
-            <div className="shrink-0 border-t border-app-border bg-app-card px-4 py-3.5 sm:px-5 sm:py-4">
+            <div
+              className="shrink-0 border-t border-app-border/60 bg-app-bg px-0 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]"
+              style={footerKeyboardStyle}
+            >
               {step === TOTAL_STEPS && (
                 <p className="mb-2 text-center text-xs font-medium text-app-muted">
                   {t("onboarding_final_cta_ready")}
                 </p>
               )}
               <div className="flex gap-3">
-                {step > 1 || (step === 1 && step1SubStep > 0) ? (
+                {showOnboardingBackButton ? (
                   <button
                     type="button"
                     onClick={goBack}
-                    className="flex-1 rounded-2xl border border-app-border py-3.5 text-sm font-semibold text-app-text transition-colors hover:bg-app-border active:scale-[0.99]"
+                    disabled={stepAdvanceSaving || photoStepDraftSaving}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-app-border/80 bg-[#2a2a2e] py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#34343a] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                   >
+                    <span aria-hidden>←</span>
                     {t("back")}
                   </button>
-                ) : (
-                  <span className="flex-1" aria-hidden />
-                )}
+                ) : null}
                 {step < TOTAL_STEPS ? (
                   <button
                     type="button"
                     onClick={() => void goNext()}
                     disabled={
                       authLoading ||
+                      stepAdvanceSaving ||
                       photoStepDraftSaving ||
-                      (step === 9 && photoUploadingKind !== null) ||
+                      (step === 9 && photoUploadingSlotIndex !== null) ||
                       (step === 4 && !locationReady)
                     }
-                    className="flex-1 rounded-2xl py-3.5 text-sm font-semibold text-white shadow-md transition-[transform,box-shadow] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-70"
+                    className={`rounded-2xl py-3.5 text-sm font-semibold text-white shadow-md transition-[transform,box-shadow] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-70 ${
+                      showOnboardingBackButton ? "flex-1" : "w-full"
+                    }`}
                     style={{ background: BRAND_BG, color: TEXT_ON_BRAND }}
                   >
-                    {step === 9 && photoStepDraftSaving
+                    {stepAdvanceSaving || photoStepDraftSaving
                       ? t("onboarding_next_please_wait")
                       : step === 4
                         ? t("onboarding_cta_save_location")
-                        : step === 5
-                          ? t("continue")
-                          : step === 10
-                            ? t("continue")
-                            : t("next")}
+                        : t("continue")}
                   </button>
                 ) : (
                   <button
                     type="submit"
-                    disabled={loading || authLoading || hydratingDraft || !canSubmit || photoUploadingKind !== null}
+                    disabled={loading || authLoading || hydratingDraft || !canSubmit || photoUploadingSlotIndex !== null}
                     className="flex-1 rounded-2xl py-3.5 text-sm font-semibold shadow-md transition-transform active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-70 sm:text-base"
                     style={{
                       background: !loading && !authLoading && user?.id ? BRAND_BG : CTA_DISABLED_BG,
@@ -4815,6 +4514,14 @@ export default function Onboarding() {
           </form>
         </div>
       </div>
+
+      {resumeToast ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[92] flex justify-center px-4">
+          <div className="rounded-xl border border-app-border bg-app-card px-4 py-2 text-sm font-medium text-app-muted shadow-lg">
+            {resumeToast}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

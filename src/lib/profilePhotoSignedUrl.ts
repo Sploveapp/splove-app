@@ -100,24 +100,12 @@ export async function getProfilePhotoSignedUrl(
   return data.signedUrl;
 }
 
-/** Unique stored photo references in a stable order (main → portrait → avatar → full body). */
+import type { ProfilePhotoUrlFields } from "./profilePhotoDisplayUrl";
+import { buildMoveGalleryPhotoRefs } from "./moveProfileGalleryRefs";
+
+/** Photos uniques ordonnées — même source que la galerie Move (jusqu'à 5). */
 export function uniqueProfilePhotoRefsOrdered(
-  p: {
-    main_photo_url?: string | null;
-    portrait_url?: string | null;
-    avatar_url?: string | null;
-    fullbody_url?: string | null;
-  } | null | undefined,
+  p: ProfilePhotoUrlFields | null | undefined,
 ): string[] {
-  if (p == null) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const u of [p.main_photo_url, p.portrait_url, p.avatar_url, p.fullbody_url]) {
-    const t = typeof u === "string" ? u.trim() : "";
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  }
-  return out;
+  return buildMoveGalleryPhotoRefs(p).refs;
 }

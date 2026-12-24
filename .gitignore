@@ -13,6 +13,9 @@ dist
 dist-ssr
 *.local
 
+# Xcode DerivedData copied into the repo (cache, not source)
+.derivedData/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

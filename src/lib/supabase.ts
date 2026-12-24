@@ -7,6 +7,7 @@ import {
   createCapacitorAuthStorage,
   logAuthStorageState,
 } from "./supabaseCapacitorStorage";
+import { logAuthTransportEvent } from "./supabaseAuthTransportDiagnostics";
 
 const fallbackUrl = "https://missing-supabase-url.local";
 const fallbackAnonKey = "missing-supabase-anon-key";
@@ -30,6 +31,13 @@ const authStorage = isNativeCapacitor ? createCapacitorAuthStorage() : undefined
 
 if (typeof window !== "undefined") {
   logSupabaseEnvDiagnostic("[Supabase] init");
+  logAuthTransportEvent("supabase_client_init", {
+    useCapacitorFetch,
+    authFlowType: "pkce",
+    detectSessionInUrl: !isNativeCapacitor,
+    storageKey: authStorageKey,
+    hasCapacitorAuthStorage: Boolean(authStorage),
+  });
   if (useCapacitorFetch) {
     console.log("[Supabase] using CapacitorHttp fetch override");
     void logAuthStorageState(authStorageKey);

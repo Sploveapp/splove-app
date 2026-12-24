@@ -21,6 +21,11 @@ private final class SploveNativeShellMessageHandler: NSObject, WKScriptMessageHa
                 UIApplication.shared.applicationIconBadgeNumber = max(0, badge)
             }
         }
+        if let unread = body["unreadMessagesCount"] as? Int {
+            DispatchQueue.main.async {
+                NativeShellState.shared.setUnreadMessagesCount(unread)
+            }
+        }
         // Toujours resynchroniser l’onglet actif depuis le pathname React (post-login → /move).
         if let activePath = body["activePath"] as? String {
             DispatchQueue.main.async {
@@ -73,13 +78,13 @@ final class SPLoveBridgeViewController: CAPBridgeViewController {
                   scheme == "splove"
             else { return }
 
-            NSLog("NATIVE_OPEN_URL_RECEIVED WebView")
-            NSLog("NATIVE_OPEN_URL_VALUE WebView = %@", url.absoluteString)
-            _ = ApplicationDelegateProxy.shared.application(
+            NSLog("[IOS_DEEPLINK] webview_navigation splove url=%@", url.absoluteString)
+            let handled = ApplicationDelegateProxy.shared.application(
                 UIApplication.shared,
                 open: url,
                 options: [UIApplication.OpenURLOptionsKey.sourceApplication: "CapacitorWebView"]
             )
+            NSLog("[IOS_DEEPLINK] webview_navigation capacitorHandled=%@", handled ? "YES" : "NO")
         }
     }
 
@@ -104,15 +109,37 @@ final class SPLoveBridgeViewController: CAPBridgeViewController {
         )
     }
 
-    /// Expose la hauteur contenu barre native à la WebView (0 si non authentifié).
-    /// Contenu = pilule seule ; safe area ajoutée une seule fois (layoutHeight / CSS).
+    /// Expose métriques barre native + cadre WebView réel (VStack MainTabView).
     func syncBottomNavWebMetrics() {
         let visible = NativeShellState.shared.showBottomNavigationBar
+        let safeBottom = view.safeAreaInsets.bottom
         let contentHeight: CGFloat = visible ? BottomNavigationBar.barContentHeight : 0
+        let layoutHeight: CGFloat
+        if visible {
+            layoutHeight = BottomNavigationBar.layoutHeight(
+                safeAreaBottom: safeBottom,
+                selectedTab: NativeShellState.shared.selectedTab
+            )
+        } else {
+            layoutHeight = 0
+        }
+        let webViewFrameHeight = webView?.bounds.height ?? 0
+        let webViewScrollHeight = webView?.scrollView.bounds.height ?? 0
         webView?.evaluateJavaScript(
             """
             window.__SPLOVE_NATIVE_BOTTOM_NAV__=\(visible);
+            window.__SPLOVE_WEBVIEW_FRAME_HEIGHT__=\(webViewFrameHeight);
             document.documentElement.style.setProperty('--splove-native-bottom-nav-content-height', '\(contentHeight)px');
+            document.documentElement.style.setProperty('--splove-native-bottom-nav-layout-height', '\(layoutHeight)px');
+            document.documentElement.style.setProperty('--splove-webview-frame-height', '\(webViewFrameHeight)px');
+            window.dispatchEvent(new CustomEvent('splove-native-bottom-nav-metrics', { detail: {
+              nativeNavVisible: \(visible),
+              nativeNavLayoutHeightPx: \(layoutHeight),
+              nativeNavContentHeightPx: \(contentHeight),
+              webViewFrameHeightPx: \(webViewFrameHeight),
+              webViewScrollHeightPx: \(webViewScrollHeight),
+              safeAreaBottomPx: \(safeBottom)
+            }}));
             """,
             completionHandler: nil
         )

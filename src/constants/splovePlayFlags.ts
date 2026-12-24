@@ -1,7 +1,9 @@
 /**
- * Feature flags SPLove Play — monétisation (aucun paiement branché).
- * - ENABLE_SPLOVE_PLUS : Play inclus dans SPLove+ actif
- * - ENABLE_PLAY_PACK : achat unique Pack Play (entitlement `play_pack`)
+ * Feature flags SPLove Play (legacy / tests).
+ * L’accès Play en production passe par SPLove+ (`hasPremiumAccess`)
+ * ou l’entitlement `play` (abonnement `splove_play_monthly`).
+ * - ENABLE_SPLOVE_PLUS : flag historique
+ * - ENABLE_PLAY_PACK : ancien achat unique `play_pack` (non branché StoreKit)
  */
 export const ENABLE_SPLOVE_PLUS =
   import.meta.env.VITE_ENABLE_SPLOVE_PLUS === "true" ||

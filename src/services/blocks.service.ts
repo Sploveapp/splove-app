@@ -12,13 +12,14 @@ function rpcUuidArrayToSet(data: unknown): Set<string> {
   );
 }
 
+/** Colonnes réelles en production : `blocker` / `blocked` (pas `blocker_id` / `blocked_id`). */
 export async function insertBlock(blockerId: string, blockedId: string): Promise<{ error: Error | null }> {
   if (!blockerId || !blockedId || blockerId === blockedId) {
     return { error: new Error("Blocage invalide.") };
   }
   const { error } = await supabase.from("blocks").insert({
-    blocker_id: blockerId,
-    blocked_id: blockedId,
+    blocker: blockerId,
+    blocked: blockedId,
   });
   if (error) return { error: new Error(error.message) };
   return { error: null };

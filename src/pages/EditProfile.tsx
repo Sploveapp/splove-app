@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { MeetingAgeRangePreferencesPanel } from "../components/MeetingAgeRangePreferencesPanel";
 import { useAuth } from "../contexts/AuthContext";
@@ -11,8 +11,10 @@ import {
   APP_TEXT_MUTED,
   BRAND_BG,
   CTA_DISABLED_BG,
+  PHOTO_PENDING_AMBER,
   TEXT_ON_BRAND,
 } from "../constants/theme";
+import { IconClock } from "../components/ui/Icon";
 import {
   SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
   SPLOVE_BOTTOM_NAV_HEIGHT_VAR,
@@ -32,13 +34,30 @@ import {
 } from "../lib/profilePhotoDisplayUrl";
 import { normalizeProfileRowCanonicalPhotos } from "../lib/onboardingProfilePhotos";
 import { PhotoFlowLog, photoFlowFieldsFromRow } from "../lib/photoFlowLog";
-import { chainPhotoRenderHandlers, PhotoRenderLog } from "../lib/photoRenderLog";
-import { logPhotoComponent, logPhotoTrace, logPhotoTraceImgEvent } from "../lib/photoTraceLog";
-import { buildIosAwareProfilePhotoImgHandlers } from "../lib/profilePhotoIosImgHandlers";
+import { PhotoRenderLog } from "../lib/photoRenderLog";
+import { logPhotoComponent, logPhotoTrace } from "../lib/photoTraceLog";
 import { invalidateProfilePhotoDisplayCaches } from "../lib/profilePhotoDisplayInvalidate";
 import { coerceProfileHeightCm, parseHeightCmOptionalInput } from "../lib/profileHeightCm";
-import { uploadProfilePhoto } from "../lib/profilePhotoUpload";
+import { removeBrokenProfilePhotoObject } from "../lib/profilePhotoUploadVerify";
 import { profilePhotoObjectPathFromStoredValue } from "../lib/profilePhotoSignedUrl";
+import {
+  buildOnboardingGalleryUpsertPayload,
+  countPersistedGalleryPhotos,
+  createEmptyOnboardingPhotoGallery,
+  findRemovedGalleryPhotos,
+  ONBOARDING_MIN_PHOTOS,
+  orderedPhotoRefsFromProfileRow,
+} from "../lib/onboardingPhotoGallery";
+import {
+  combineEditProfileModerationOutcomes,
+  galleryStorageRefsSafeToDelete,
+  interpretEditProfileModerationResult,
+  mandatoryPhotoSlotsNeedingModeration,
+  storagePathForMandatoryPhoto,
+} from "../lib/editProfilePhotoModeration";
+import { invokeModeratePhoto } from "../services/photoModeration.service";
+import { photoModerationHeadline, photoModerationRejectedDetail } from "../lib/photoModerationUi";
+import { EditProfilePhotoGallery } from "../components/profile/EditProfilePhotoGallery";
 import { sportPictogramForSlug } from "../lib/onboardingSportsQuickPick";
 import {
   SPORT_PRACTICE_LEVELS,
@@ -46,6 +65,16 @@ import {
   normalizeSportPracticeLevel,
   sportPracticeLevelI18nKey,
 } from "../lib/sportPracticeLevel";
+import {
+  buildEditProfileSportRows,
+  replaceOwnProfileSports,
+} from "../lib/editProfileSportsPersistence";
+import {
+  hydrateEditProfilePhotoStatus,
+  isEditProfilePhotoAwaitingReview,
+  omitUnpublishedMandatoryPhotoFields,
+  type EditProfileMandatoryStatus,
+} from "../lib/editProfilePhotoStatus";
 
 type SportOption = { id: string | number; name: string; slug?: string | null; category?: string | null };
 type LookingForValue =
@@ -84,8 +113,6 @@ const EDIT_SPORT_MATCH_OPTIONS: readonly {
   },
   { value: "both", labelKey: "sport_match_pref_both_label", descKey: "sport_match_pref_both_desc" },
 ];
-
-const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 
 type EditProfilePhotoFields = {
   portrait_url?: string | null;
@@ -160,45 +187,6 @@ function mergeBlobPreviewWithSavedRefs(
   return [blob, ...savedRefs.filter((r) => r !== blob)];
 }
 
-function EditProfilePhotoPlaceholder({
-  hint,
-  loading = false,
-}: {
-  hint?: string;
-  loading?: boolean;
-}) {
-  return (
-    <div
-      style={{
-        width: "100%",
-        aspectRatio: "4 / 5",
-        borderRadius: 12,
-        marginBottom: 10,
-        border: `1px dashed ${APP_BORDER}`,
-        background: APP_BG,
-        color: APP_TEXT_MUTED,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 8,
-        padding: 12,
-        boxSizing: "border-box",
-      }}
-    >
-      <img
-        src="/logo.png"
-        alt=""
-        aria-hidden
-        style={{ width: 44, height: 44, objectFit: "contain", opacity: loading ? 0.45 : 0.72 }}
-      />
-      {hint ? (
-        <span style={{ fontSize: 12, fontWeight: 500, textAlign: "center" }}>{hint}</span>
-      ) : null}
-    </div>
-  );
-}
-
 function mapDbIntentToUi(raw: unknown): (typeof INTENT_OPTIONS)[number]["value"] {
   const n = String(raw ?? "").trim().toLowerCase();
   if (n === "amical" || n === "friendly" || n === "sport_social") return "sport_social";
@@ -259,6 +247,14 @@ export default function EditProfile() {
   const [heightCmInput, setHeightCmInput] = useState("");
   const [bio, setBio] = useState("");
 
+  const [savedGalleryUrls, setSavedGalleryUrls] = useState<string[]>(createEmptyOnboardingPhotoGallery);
+  const [draftGalleryUrls, setDraftGalleryUrls] = useState<string[]>(createEmptyOnboardingPhotoGallery);
+  const [slot1Status, setSlot1Status] = useState<EditProfileMandatoryStatus | null>(null);
+  const [slot2Status, setSlot2Status] = useState<EditProfileMandatoryStatus | null>(null);
+  const [photoStatusReady, setPhotoStatusReady] = useState(false);
+  const [photoUploadingSlotIndex, setPhotoUploadingSlotIndex] = useState<number | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
   const [portraitUrl, setPortraitUrl] = useState("");
   const [bodyUrl, setBodyUrl] = useState("");
   const [portraitFile, setPortraitFile] = useState<File | null>(null);
@@ -267,6 +263,7 @@ export default function EditProfile() {
   const [bodyPreviewUrl, setBodyPreviewUrl] = useState<string>("");
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  const galleryHydratedRef = useRef(false);
 
   const primaryEditCandidates = useMemo(
     () => buildEditPrimaryPhotoCandidates(profile, portraitUrl),
@@ -564,156 +561,6 @@ export default function EditProfile() {
     secondaryPhoto.onImageError,
   ]);
 
-  const editPrimaryImgHandlers = useMemo(() => {
-    const base = chainPhotoRenderHandlers(
-      {
-        screen: "EditProfile",
-        displaySrc: primaryImgSrc,
-        resolvedUrl: primaryPhoto.src,
-        profile,
-        extra: { profileId: profile?.id ?? user?.id ?? null, slot: "primary" },
-      },
-      portraitFile
-        ? {
-            onLoad: primaryPhoto.onImageLoad,
-            onError: primaryPhoto.onImageError,
-          }
-        : buildIosAwareProfilePhotoImgHandlers({
-            iosOnError: primaryIosLayer.ios.onImageError,
-            photoOnError: primaryPhoto.onImageError,
-            photoOnLoad: primaryPhoto.onImageLoad,
-            iosResolutionFailed: primaryIosLayer.ios.resolutionFailed,
-          }),
-    );
-    return {
-      onLoad: () => {
-        logPhotoDebug("screen.img_onload", {
-          screen: "EditProfile",
-          userId: user?.id ?? null,
-          profileId: profile?.id ?? user?.id ?? null,
-          storedRef: primaryStoredRef,
-          displaySrc: primaryImgSrc,
-          photoFields: {
-            portrait_url: profile?.portrait_url ?? portraitUrl ?? null,
-            fullbody_url: profile?.fullbody_url ?? null,
-            avatar_url: typeof profile?.avatar_url === "string" ? profile.avatar_url : null,
-            main_photo_url: profile?.main_photo_url ?? null,
-          },
-          isLoading: primaryPhoto.isLoading,
-          isFailed: primaryPhoto.isFailed,
-          extra: { slot: "primary" },
-        });
-        base.onLoad();
-      },
-      onError: () => {
-        logPhotoDebug("screen.img_onerror", {
-          screen: "EditProfile",
-          userId: user?.id ?? null,
-          profileId: profile?.id ?? user?.id ?? null,
-          storedRef: primaryStoredRef,
-          displaySrc: primaryImgSrc,
-          photoFields: {
-            portrait_url: profile?.portrait_url ?? portraitUrl ?? null,
-            fullbody_url: profile?.fullbody_url ?? null,
-            avatar_url: typeof profile?.avatar_url === "string" ? profile.avatar_url : null,
-            main_photo_url: profile?.main_photo_url ?? null,
-          },
-          isLoading: primaryPhoto.isLoading,
-          isFailed: primaryPhoto.isFailed,
-          error: "img_element_onerror",
-          extra: { slot: "primary" },
-        });
-        base.onError();
-      },
-    };
-  }, [
-    primaryImgSrc,
-    primaryPhoto.src,
-    primaryPhoto.isLoading,
-    primaryPhoto.isFailed,
-    primaryPhoto.onImageError,
-    primaryPhoto.onImageLoad,
-    primaryIosLayer.ios.onImageError,
-    primaryIosLayer.ios.resolutionFailed,
-    primaryStoredRef,
-    portraitFile,
-    portraitUrl,
-    profile,
-    user?.id,
-  ]);
-
-  const editSecondaryImgHandlers = useMemo(() => {
-    const base = chainPhotoRenderHandlers(
-      {
-        screen: "EditProfile",
-        displaySrc: secondaryImgSrc,
-        resolvedUrl: secondaryPhoto.src,
-        profile,
-        extra: { profileId: profile?.id ?? user?.id ?? null, slot: "secondary" },
-      },
-      buildIosAwareProfilePhotoImgHandlers({
-        iosOnError: secondaryIosLayer.ios.onImageError,
-        photoOnError: secondaryPhoto.onImageError,
-        photoOnLoad: secondaryPhoto.onImageLoad,
-        iosResolutionFailed: secondaryIosLayer.ios.resolutionFailed,
-      }),
-    );
-    return {
-      onLoad: () => {
-        logPhotoDebug("screen.img_onload", {
-          screen: "EditProfile",
-          userId: user?.id ?? null,
-          profileId: profile?.id ?? user?.id ?? null,
-          storedRef: secondaryStoredRef,
-          displaySrc: secondaryImgSrc,
-          photoFields: {
-            portrait_url: profile?.portrait_url ?? null,
-            fullbody_url: profile?.fullbody_url ?? bodyUrl ?? null,
-            avatar_url: typeof profile?.avatar_url === "string" ? profile.avatar_url : null,
-            main_photo_url: profile?.main_photo_url ?? null,
-          },
-          isLoading: secondaryPhoto.isLoading,
-          isFailed: secondaryPhoto.isFailed,
-          extra: { slot: "secondary" },
-        });
-        base.onLoad();
-      },
-      onError: () => {
-        logPhotoDebug("screen.img_onerror", {
-          screen: "EditProfile",
-          userId: user?.id ?? null,
-          profileId: profile?.id ?? user?.id ?? null,
-          storedRef: secondaryStoredRef,
-          displaySrc: secondaryImgSrc,
-          photoFields: {
-            portrait_url: profile?.portrait_url ?? null,
-            fullbody_url: profile?.fullbody_url ?? bodyUrl ?? null,
-            avatar_url: typeof profile?.avatar_url === "string" ? profile.avatar_url : null,
-            main_photo_url: profile?.main_photo_url ?? null,
-          },
-          isLoading: secondaryPhoto.isLoading,
-          isFailed: secondaryPhoto.isFailed,
-          error: "img_element_onerror",
-          extra: { slot: "secondary" },
-        });
-        base.onError();
-      },
-    };
-  }, [
-    bodyUrl,
-    secondaryImgSrc,
-    secondaryPhoto.src,
-    secondaryPhoto.isLoading,
-    secondaryPhoto.isFailed,
-    secondaryPhoto.onImageError,
-    secondaryPhoto.onImageLoad,
-    secondaryIosLayer.ios.onImageError,
-    secondaryIosLayer.ios.resolutionFailed,
-    secondaryStoredRef,
-    profile,
-    user?.id,
-  ]);
-
   const syncProfileForScreen = useCallback(async () => {
     if (!user?.id) return;
     const row = await fetchProfileScreenFields(user.id);
@@ -793,13 +640,23 @@ export default function EditProfile() {
   }, [user?.id]);
 
   useEffect(() => {
+    galleryHydratedRef.current = false;
+    setPhotoStatusReady(false);
+  }, [user?.id]);
+
+  useEffect(() => {
     if (!profile) return;
     setIntent(mapDbIntentToUi(profile.intent));
     setLookingFor(parseLookingFor(profile.looking_for));
     const hCoerced = coerceProfileHeightCm((profile as Record<string, unknown>).height_cm);
     setHeightCmInput(hCoerced != null ? String(hCoerced) : "");
     setBio(String((profile as Record<string, unknown>).sport_phrase ?? ""));
-    // Never clobber a pending local selection with a stale AuthContext portrait_url.
+    const galleryFromRow = orderedPhotoRefsFromProfileRow(profile as Record<string, unknown>);
+    if (!galleryHydratedRef.current) {
+      setSavedGalleryUrls(galleryFromRow);
+      setDraftGalleryUrls(galleryFromRow);
+      galleryHydratedRef.current = true;
+    }
     if (!portraitFile) {
       const portraitFromDb = buildEditPrimaryPhotoCandidates(profile, "").refs[0] ?? "";
       setPortraitUrl(portraitFromDb);
@@ -809,7 +666,35 @@ export default function EditProfile() {
       setBodyUrl(bodyFromDb);
     }
     setSportMatchPreference(parseSportMatchPreference((profile as Record<string, unknown>).sport_match_preference));
-  }, [profile, portraitFile, bodyFile]);
+    if (!user?.id) return;
+    let cancelled = false;
+    void hydrateEditProfilePhotoStatus(supabase, user.id, galleryFromRow)
+      .then((snapshot) => {
+        if (cancelled) return;
+        setSlot1Status(snapshot.slot1.status);
+        setSlot2Status(snapshot.slot2.status);
+        setSavedGalleryUrls(snapshot.gallery);
+        setDraftGalleryUrls((current) => {
+          const draftHasLocalEdit = current.some(
+            (url, index) => url.trim() && url.trim() !== (galleryFromRow[index] ?? "").trim(),
+          );
+          return draftHasLocalEdit ? current : snapshot.gallery;
+        });
+        setPhotoStatusReady(true);
+        if (
+          isEditProfilePhotoAwaitingReview(snapshot.slot1.status) ||
+          isEditProfilePhotoAwaitingReview(snapshot.slot2.status)
+        ) {
+          setMessage((current) => current ?? t("edit_profile_moderation_pending_banner"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPhotoStatusReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, portraitFile, bodyFile, user?.id, t]);
 
   useEffect(() => {
     if (!portraitFile) {
@@ -882,36 +767,6 @@ export default function EditProfile() {
     });
   }
 
-  function handlePortraitFileChange(e: ChangeEvent<HTMLInputElement>): void {
-    const file = e.target.files?.[0] ?? null;
-    if (!file) {
-      setPortraitFile(null);
-      return;
-    }
-    if (file.size > PHOTO_MAX_BYTES) {
-      setMessage(t("photos.file_too_large"));
-      e.target.value = "";
-      return;
-    }
-    setMessage(null);
-    setPortraitFile(file);
-  }
-
-  function handleBodyFileChange(e: ChangeEvent<HTMLInputElement>): void {
-    const file = e.target.files?.[0] ?? null;
-    if (!file) {
-      setBodyFile(null);
-      return;
-    }
-    if (file.size > PHOTO_MAX_BYTES) {
-      setMessage(t("photos.file_too_large"));
-      e.target.value = "";
-      return;
-    }
-    setMessage(null);
-    setBodyFile(file);
-  }
-
   async function handleSave(): Promise<void> {
     if (!user?.id) return;
     setLoading(true);
@@ -942,47 +797,43 @@ export default function EditProfile() {
         return;
       }
 
-      const matchPhotoUrl = (stored: string | null | undefined, uploaded: string) => {
-        const a = typeof stored === "string" ? stored.trim() : "";
-        const b = uploaded.trim();
-        if (!a || !b) return false;
-        if (a === b) return true;
-        return a.split("?")[0] === b.split("?")[0];
-      };
-
-      // Upload first; build profiles payload only after uploads finish.
-      let nextPortraitUrl: string | null = null;
-      let uploadedPortraitStoredRef: string | null = null;
-      let nextBodyUrl: string | null = null;
-      if (portraitFile) {
-        const existingPortraitPath = profilePhotoObjectPathFromStoredValue(
-          portraitUrl || profile?.portrait_url || profile?.main_photo_url || null,
-        );
-        const uploaded = await uploadProfilePhoto(supabase, user.id, portraitFile, "portrait", {
-          replaceObjectPath: existingPortraitPath,
-        });
-        uploadedPortraitStoredRef = uploaded.storedRef;
-        nextPortraitUrl = uploaded.storedRef;
-        try {
-          sessionStorage.setItem("__splove_diag_last_portrait_upload", uploaded.storedRef);
-        } catch {
-          /* ignore */
-        }
-        console.log("[EDIT_PROFILE_PORTRAIT_UPLOAD_RESULT]", {
-          uploadSucceeded: true,
-          newObjectPathPresent: Boolean(uploaded.objectPath?.trim()),
-          newPublicUrlPresent: Boolean(uploaded.storedRef?.trim()),
-          newPublicUrlHasCacheVersion: /\?v=\d+/.test(uploaded.storedRef ?? ""),
-        });
+      if (photoUploadingSlotIndex !== null) {
+        setMessage(t("onboarding_photo_upload_progress"));
+        setLoading(false);
+        return;
       }
-      if (bodyFile) {
-        const existingBodyPath = profilePhotoObjectPathFromStoredValue(
-          bodyUrl || profile?.fullbody_url || null,
-        );
-        const uploaded = await uploadProfilePhoto(supabase, user.id, bodyFile, "activity", {
-          replaceObjectPath: existingBodyPath,
-        });
-        nextBodyUrl = uploaded.storedRef;
+
+      if (countPersistedGalleryPhotos(draftGalleryUrls) < ONBOARDING_MIN_PHOTOS) {
+        setMessage(t("edit_profile_photos_min_two"));
+        setLoading(false);
+        return;
+      }
+
+      const galleryPayload = buildOnboardingGalleryUpsertPayload(
+        user.id,
+        draftGalleryUrls,
+        supabase,
+        { syncExtraGalleryColumns: true },
+      );
+      if (!galleryPayload) {
+        setMessage(t("edit_profile_photos_min_two"));
+        setLoading(false);
+        return;
+      }
+
+      const changedMandatorySlots = mandatoryPhotoSlotsNeedingModeration(
+        savedGalleryUrls,
+        draftGalleryUrls,
+      );
+      const moderationJobs: { slot: 1 | 2; storagePath: string }[] = [];
+      for (const slot of changedMandatorySlots) {
+        const storagePath = storagePathForMandatoryPhoto(draftGalleryUrls[slot - 1]);
+        if (!storagePath) {
+          setMessage(t("onboarding_error_photo_moderation_prep"));
+          setLoading(false);
+          return;
+        }
+        moderationJobs.push({ slot, storagePath });
       }
 
       const profileUpdate: Record<string, unknown> = {
@@ -992,42 +843,17 @@ export default function EditProfile() {
         sport_match_preference: sportMatchPreference,
         height_cm: parseHeightCmOptionalInput(heightCmInput),
         updated_at: new Date().toISOString(),
-        ...(nextPortraitUrl
-          ? {
-              portrait_url: nextPortraitUrl,
-              main_photo_url: nextPortraitUrl,
-              avatar_url: nextPortraitUrl,
-            }
-          : {}),
-        ...(nextBodyUrl ? { fullbody_url: nextBodyUrl } : {}),
       };
 
-      if (nextPortraitUrl && uploadedPortraitStoredRef) {
-        console.log("[EDIT_PROFILE_SAVE_PAYLOAD_AUDIT]", {
-          hasNewPortraitUrl: true,
-          portraitPayloadMatchesUploaded: matchPhotoUrl(
-            typeof profileUpdate.portrait_url === "string" ? profileUpdate.portrait_url : null,
-            uploadedPortraitStoredRef,
-          ),
-          mainPhotoPayloadMatchesUploaded: matchPhotoUrl(
-            typeof profileUpdate.main_photo_url === "string" ? profileUpdate.main_photo_url : null,
-            uploadedPortraitStoredRef,
-          ),
-          avatarPayloadMatchesUploaded: matchPhotoUrl(
-            typeof profileUpdate.avatar_url === "string" ? profileUpdate.avatar_url : null,
-            uploadedPortraitStoredRef,
-          ),
-          portraitPayloadHasCacheVersion: /\?v=\d+/.test(
-            typeof profileUpdate.portrait_url === "string" ? profileUpdate.portrait_url : "",
-          ),
-        });
-      }
+      const { id: _galleryId, ...galleryFields } = galleryPayload;
+      Object.assign(profileUpdate, galleryFields);
+      const safeProfileUpdate = omitUnpublishedMandatoryPhotoFields(profileUpdate);
 
       const { data: updatedRow, error: profileError } = await supabase
         .from("profiles")
-        .update(profileUpdate)
+        .update(safeProfileUpdate)
         .eq("id", user.id)
-        .select("id, portrait_url, main_photo_url, avatar_url")
+        .select("id, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, avatar_url")
         .single();
 
       if (profileError || !updatedRow) {
@@ -1043,101 +869,93 @@ export default function EditProfile() {
         throw profileError ?? new Error(t("edit_profile_save_error"));
       }
 
-      if (nextPortraitUrl && uploadedPortraitStoredRef) {
-        const { data: readbackRow, error: readbackError } = await supabase
-          .from("profiles")
-          .select("id, portrait_url, main_photo_url, avatar_url")
-          .eq("id", user.id)
-          .single();
-        const row = readbackRow as {
-          portrait_url?: string | null;
-          main_photo_url?: string | null;
-          avatar_url?: string | null;
-        } | null;
-        console.log("[EDIT_PROFILE_SAVE_READBACK_AUDIT]", {
-          rowFound: Boolean(row && !readbackError),
-          portraitMatchesUploaded: matchPhotoUrl(row?.portrait_url, uploadedPortraitStoredRef),
-          mainPhotoMatchesUploaded: matchPhotoUrl(row?.main_photo_url, uploadedPortraitStoredRef),
-          avatarMatchesUploaded: matchPhotoUrl(row?.avatar_url, uploadedPortraitStoredRef),
+      const moderationOutcomes: ReturnType<typeof interpretEditProfileModerationResult>[] = [];
+      for (const job of moderationJobs) {
+        const result = await invokeModeratePhoto({
+          userId: user.id,
+          photoSlot: job.slot,
+          storagePath: job.storagePath,
         });
+        moderationOutcomes.push(interpretEditProfileModerationResult(result));
       }
+      const moderationOutcome = moderationJobs.length
+        ? combineEditProfileModerationOutcomes(moderationOutcomes)
+        : { kind: "approved" as const };
 
-      const { error: delErr } = await supabase
-        .from("profile_sports")
-        .delete()
-        .eq("profile_id", user.id);
-      if (delErr) {
-        console.error("[EditProfile] profile_sports delete error", {
+      const sportRows = buildEditProfileSportRows(user.id, selectedSportIds, sportLevelsById);
+      try {
+        await replaceOwnProfileSports(supabase, user.id, sportRows);
+      } catch (sportsErr) {
+        const err = sportsErr as {
+          code?: string;
+          message?: string;
+          details?: string;
+          hint?: string;
+        };
+        console.error("[EditProfile] profile_sports replace error", {
           profileId: user.id,
           selectedSportIds,
-          code: delErr.code,
-          message: delErr.message,
-          details: delErr.details,
-          hint: delErr.hint,
-          error: delErr,
+          rows: sportRows,
+          code: err?.code,
+          message: err?.message,
+          details: err?.details,
+          hint: err?.hint,
+          error: sportsErr,
         });
-        throw delErr;
-      }
-
-      if (selectedSportIds.length > 0) {
-        const rows = selectedSportIds.map((sportId) => ({
-          profile_id: user.id,
-          sport_id: sportId,
-          level: normalizeSportPracticeLevel(sportLevelsById[sportId]),
-          is_primary: false,
-        }));
-        if (rows.length > 0) {
-          rows[0] = { ...rows[0], is_primary: true };
-        }
-        const { error: insErr } = await supabase.from("profile_sports").insert(rows);
-        if (insErr) {
-          console.error("[EditProfile] profile_sports insert error", {
-            profileId: user.id,
-            selectedSportIds,
-            rows,
-            code: insErr.code,
-            message: insErr.message,
-            details: insErr.details,
-            hint: insErr.hint,
-            error: insErr,
-          });
-          throw insErr;
-        }
+        throw sportsErr;
       }
 
       const refetched = await refetchProfile();
 
-      if (nextPortraitUrl) {
-        invalidateProfilePhotoDisplayCaches("edit_profile_portrait_upload");
-        setPortraitUrl(nextPortraitUrl);
-        setPortraitFile(null);
-        setPortraitPreviewUrl("");
-      }
-      if (nextBodyUrl) {
-        invalidateProfilePhotoDisplayCaches("edit_profile_body_upload");
-        setBodyUrl(nextBodyUrl);
-        setBodyFile(null);
-        setBodyPreviewUrl("");
+      invalidateProfilePhotoDisplayCaches("edit_profile_gallery_save");
+
+      const refetchedRow = (refetched ?? profile ?? { id: user.id }) as Record<string, unknown>;
+      const liveRow = mergeProfileScreenRowPreservingPhotos(
+        updatedRow as Record<string, unknown>,
+        refetchedRow,
+      );
+      commitProfileRow(liveRow);
+
+      const liveGallery = orderedPhotoRefsFromProfileRow(liveRow);
+      const statusSnapshot = await hydrateEditProfilePhotoStatus(supabase, user.id, liveGallery);
+      const removedRefs = galleryStorageRefsSafeToDelete(
+        findRemovedGalleryPhotos(savedGalleryUrls, draftGalleryUrls),
+        statusSnapshot.gallery,
+      );
+      for (const ref of removedRefs) {
+        const objectPath = profilePhotoObjectPathFromStoredValue(ref);
+        if (objectPath) {
+          await removeBrokenProfilePhotoObject(supabase, objectPath);
+        }
       }
 
-      // Force AuthContext to uploaded URLs — never re-spread a stale profile row alone,
-      // and do not call syncProfileForScreen here (it can race-merge old photo refs).
-      const baseRow = (refetched ?? profile ?? { id: user.id }) as Record<string, unknown>;
-      commitProfileRow({
-        ...baseRow,
-        id: user.id,
-        ...(nextPortraitUrl
-          ? {
-              portrait_url: nextPortraitUrl,
-              main_photo_url: nextPortraitUrl,
-              avatar_url: nextPortraitUrl,
-            }
-          : {}),
-        ...(nextBodyUrl ? { fullbody_url: nextBodyUrl } : {}),
-      });
-
+      setSlot1Status(statusSnapshot.slot1.status);
+      setSlot2Status(statusSnapshot.slot2.status);
+      setPhotoStatusReady(true);
+      setSavedGalleryUrls(statusSnapshot.gallery);
+      setDraftGalleryUrls(statusSnapshot.gallery);
       setPortraitFile(null);
       setBodyFile(null);
+      setPhotoError(null);
+
+      if (moderationOutcome.kind === "api_error") {
+        setMessage(t("onboarding_error_photo_moderation_unavailable"));
+        return;
+      }
+      if (moderationOutcome.kind === "rejected") {
+        const detail = photoModerationRejectedDetail(moderationOutcome.uiReasonCode);
+        setMessage(
+          detail
+            ? `${photoModerationHeadline("rejected")} — ${detail}.`
+            : photoModerationHeadline("rejected"),
+        );
+        return;
+      }
+      if (moderationOutcome.kind === "pending") {
+        setMessage(t("edit_profile_moderation_pending_banner"));
+        return;
+      }
+
       navigate("/move", { replace: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("edit_profile_save_error");
@@ -1332,166 +1150,77 @@ export default function EditProfile() {
 
         <section style={{ background: APP_CARD, borderRadius: 16, border: `1px solid ${APP_BORDER}`, padding: 16, marginBottom: 18 }}>
           <h2 style={{ margin: "0 0 10px", fontSize: 15, color: APP_TEXT }}>{t("photos.title")}</h2>
-          {loading ? (
-            <p style={{ margin: "0 0 12px", fontSize: 12, color: APP_TEXT_MUTED }}>{t("loading")}</p>
+          {user?.id ? (
+            <EditProfilePhotoGallery
+              userId={user.id}
+              draftUrls={draftGalleryUrls}
+              onDraftChange={setDraftGalleryUrls}
+              uploadingSlotIndex={photoUploadingSlotIndex}
+              onUploadingSlotChange={setPhotoUploadingSlotIndex}
+              photoError={photoError}
+              onPhotoError={setPhotoError}
+              disabled={loading}
+              slot1Status={slot1Status}
+              slot2Status={slot2Status}
+              photoStatusReady={photoStatusReady}
+            />
           ) : null}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
-            <div style={{ border: `1px solid ${APP_BORDER}`, borderRadius: 14, padding: 10, background: APP_BG }}>
-              <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, color: APP_TEXT_MUTED }}>{t("photos.primary")}</p>
-              {showPrimaryImg ? (
-                <img
-                  key={`primary-${primaryPhoto.activeRef ?? primaryStoredRef ?? "none"}-${primaryPhoto.urlIndex}-${primaryIosLayer.ios.usingDataUrl ? "data" : "remote"}`}
-                  src={primaryImgSrc ?? undefined}
-                  alt={t("photos.primary")}
-                  onLoad={(e) => {
-                    logPhotoTraceImgEvent(
-                      "onLoad",
-                      {
-                        screen: "Modifier mon profil",
-                        component: "EditProfile.tsx",
-                        userId: user?.id ?? null,
-                        slot: "primary",
-                        srcReceived: primaryImgSrc,
-                      },
-                      e.currentTarget,
-                    );
-                    editPrimaryImgHandlers.onLoad();
-                  }}
-                  onError={(e) => {
-                    logPhotoTraceImgEvent(
-                      "onError",
-                      {
-                        screen: "Modifier mon profil",
-                        component: "EditProfile.tsx",
-                        userId: user?.id ?? null,
-                        slot: "primary",
-                        srcReceived: primaryImgSrc,
-                      },
-                      e.currentTarget,
-                    );
-                    editPrimaryImgHandlers.onError();
-                  }}
-                  style={{ width: "100%", aspectRatio: "4 / 5", objectFit: "cover", borderRadius: 12, marginBottom: 10 }}
-                />
-              ) : (
-                <EditProfilePhotoPlaceholder
-                  loading={primaryIosLayer.showLoadingPlaceholder}
-                />
-              )}
-              <input
-                id="edit-profile-portrait-file"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handlePortraitFileChange}
-                disabled={loading}
-                style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
-              />
-              <label
-                htmlFor="edit-profile-portrait-file"
-                aria-disabled={loading}
-                style={{
-                  display: "inline-flex",
-                  width: "100%",
-                  justifyContent: "center",
-                  border: `1px solid ${APP_BORDER}`,
-                  borderRadius: 10,
-                  background: APP_CARD,
-                  color: APP_TEXT,
-                  padding: "10px 12px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: loading ? "default" : "pointer",
-                  opacity: loading ? 0.6 : 1,
-                  pointerEvents: loading ? "none" : "auto",
-                }}
-              >
-                {t("replace_photo")}
-              </label>
-            </div>
-            <div style={{ border: `1px solid ${APP_BORDER}`, borderRadius: 14, padding: 10, background: APP_BG }}>
-              <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, color: APP_TEXT_MUTED }}>{t("photos.secondary")}</p>
-              {showSecondaryImg ? (
-                <img
-                  key={`secondary-${secondaryPhoto.activeRef ?? secondaryStoredRef ?? "none"}-${secondaryPhoto.urlIndex}`}
-                  src={secondaryImgSrc ?? undefined}
-                  alt={t("photos.secondary")}
-                  onLoad={(e) => {
-                    logPhotoTraceImgEvent(
-                      "onLoad",
-                      {
-                        screen: "Modifier mon profil",
-                        component: "EditProfile.tsx",
-                        userId: user?.id ?? null,
-                        slot: "secondary",
-                        srcReceived: secondaryImgSrc,
-                      },
-                      e.currentTarget,
-                    );
-                    editSecondaryImgHandlers.onLoad();
-                  }}
-                  onError={(e) => {
-                    logPhotoTraceImgEvent(
-                      "onError",
-                      {
-                        screen: "Modifier mon profil",
-                        component: "EditProfile.tsx",
-                        userId: user?.id ?? null,
-                        slot: "secondary",
-                        srcReceived: secondaryImgSrc,
-                      },
-                      e.currentTarget,
-                    );
-                    editSecondaryImgHandlers.onError();
-                  }}
-                  style={{ width: "100%", aspectRatio: "4 / 5", objectFit: "cover", borderRadius: 12, marginBottom: 10 }}
-                />
-              ) : (
-                <EditProfilePhotoPlaceholder
-                  loading={secondaryIosLayer.showLoadingPlaceholder}
-                />
-              )}
-              <input
-                id="edit-profile-body-file"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleBodyFileChange}
-                disabled={loading}
-                style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
-              />
-              <label
-                htmlFor="edit-profile-body-file"
-                aria-disabled={loading}
-                style={{
-                  display: "inline-flex",
-                  width: "100%",
-                  justifyContent: "center",
-                  border: `1px solid ${APP_BORDER}`,
-                  borderRadius: 10,
-                  background: APP_CARD,
-                  color: APP_TEXT,
-                  padding: "10px 12px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: loading ? "default" : "pointer",
-                  opacity: loading ? 0.6 : 1,
-                  pointerEvents: loading ? "none" : "auto",
-                }}
-              >
-                {t("replace_photo")}
-              </label>
-            </div>
-          </div>
         </section>
 
         <div style={{ display: "flex", gap: 10 }}>
-          <button type="button" onClick={() => navigate("/profile", { replace: true })} style={{ flex: 1, borderRadius: 12, border: `1px solid ${APP_BORDER}`, background: APP_CARD, color: APP_TEXT, padding: "12px 14px", fontWeight: 600 }}>
+          <button
+            type="button"
+            onClick={() => {
+              setDraftGalleryUrls(savedGalleryUrls);
+              setPhotoError(null);
+              navigate("/profile", { replace: true });
+            }}
+            style={{ flex: 1, borderRadius: 12, border: `1px solid ${APP_BORDER}`, background: APP_CARD, color: APP_TEXT, padding: "12px 14px", fontWeight: 600 }}
+          >
             {t("back")}
           </button>
-          <button type="button" onClick={() => void handleSave()} disabled={loading} style={{ flex: 1, borderRadius: 12, border: "none", background: loading ? CTA_DISABLED_BG : BRAND_BG, color: TEXT_ON_BRAND, padding: "12px 14px", fontWeight: 700 }}>
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={loading || photoUploadingSlotIndex !== null}
+            style={{ flex: 1, borderRadius: 12, border: "none", background: loading || photoUploadingSlotIndex !== null ? CTA_DISABLED_BG : BRAND_BG, color: TEXT_ON_BRAND, padding: "12px 14px", fontWeight: 700 }}
+          >
             {loading ? t("loading") : t("save")}
           </button>
         </div>
-        {message ? <p style={{ margin: "10px 2px 0", color: APP_TEXT_MUTED, fontSize: 13 }}>{message}</p> : null}
+        {message ? (
+          message === t("edit_profile_moderation_pending_banner") ? (
+            <p
+              style={{
+                margin: "10px 2px 0",
+                color: PHOTO_PENDING_AMBER,
+                fontSize: 13,
+                fontWeight: 600,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                lineHeight: 1.4,
+              }}
+            >
+              <IconClock size={15} color={PHOTO_PENDING_AMBER} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{message}</span>
+            </p>
+          ) : (
+            <p
+              style={{
+                margin: "10px 2px 0",
+                color:
+                  message === photoModerationHeadline("rejected") ||
+                  message.startsWith(`${photoModerationHeadline("rejected")} —`)
+                    ? BRAND_BG
+                    : APP_TEXT_MUTED,
+                fontSize: 13,
+              }}
+            >
+              {message}
+            </p>
+          )
+        ) : null}
       </main>
     </div>
   );

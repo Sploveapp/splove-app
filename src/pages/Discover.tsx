@@ -1,3 +1,4 @@
+import { getAppleUndoPurchasePhase } from "../lib/appleUndoPurchaseStatus";
 import {
   memo,
   useCallback,
@@ -12,26 +13,28 @@ import {
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../contexts/AuthContext";
+import { logLegalProfilesSelect } from "../lib/legalResumeDebug";
 import { PostLoginProfileSplash } from "../components/PostLoginProfileSplash";
 import { isAppAuthReady } from "../lib/isAppAuthReady";
 import { isColdStartSplashActive } from "../lib/coldStartSplash";
 import { ReportModal } from "../components/ReportModal";
 import { ReportPhotoModal } from "../components/ReportPhotoModal";
-import { BLOCK_PROFILE_CONFIRM, BLOCK_PROFILE_LINK_LABEL } from "../constants/copy";
+import { BLOCK_PROFILE_CONFIRM } from "../constants/copy";
 
 import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import {
-  IconBanSoft,
   IconHeartOutline,
   IconPass,
 } from "../components/ui/Icon";
 import { BETA_MODE } from "../constants/beta";
 import {
   fetchBlockExclusionDetail,
+  insertBlock,
   isBlockedWith,
   type BlockExclusionDetail,
 } from "../services/blocks.service";
 import { fetchDiscoverFeedAlive } from "../lib/discoverFeedFetch";
+import { moveDebug, moveDebugSupabaseError } from "../lib/moveDebug";
 import {
   discoverPipelineExclusions,
   discoverPipelineStage,
@@ -61,9 +64,10 @@ import { buildDiscoverLocationLines, formatViewerRadiusLabel } from "../utils/ge
 import { formatCityDisplay } from "../lib/formatCityDisplay";
 import { hasSharedPlace } from "../lib/sharedPlaceTeaser";
 import { usePremium } from "../hooks/usePremium";
+import { useUserMainPhotoDisplay } from "../hooks/useUserMainPhotoDisplay";
 import { useSplovePlus } from "../hooks/useSplovePlus";
 import { useTranslation } from "../i18n/useTranslation";
-import { useMoveProfilePhotosFromRefs, buildMovePrimaryPhotoRefs } from "../hooks/useMoveProfilePhotosFromRefs";
+import { useMoveProfilePhotosFromRefs, buildMovePrimaryPhotoRefs, useMoveProfileGalleryPhotos } from "../hooks/useMoveProfilePhotosFromRefs";
 import { prefetchMoveProfilePhotos } from "../lib/moveProfilePhotoCache";
 import {
   buildPortraitFirstProfilePhotoRefCandidates,
@@ -72,8 +76,12 @@ import {
   type ProfilePhotoUrlFields,
 } from "../lib/profilePhotoDisplayUrl";
 import { logPhotoPublicProfileResolve } from "../lib/profilePhotoMainLog";
-import { resolveDiscoverSwipeGesture } from "../lib/discoverSwipeGesture";
+import {
+  resolveDiscoverSwipeAxis,
+  resolveDiscoverSwipeGesture,
+} from "../lib/discoverSwipeGesture";
 import { DiscoverProfileCard } from "../components/discover/DiscoverProfileCard";
+import { MoveFirstVisitBanner } from "../components/discover/MoveFirstVisitBanner";
 import { MoveProfileSkeleton } from "../components/discover/MoveProfileSkeleton";
 import { EmptyDiscoverState } from "../components/discover/EmptyDiscoverState";
 import { SplovePinIcon } from "../components/splovePlus/SplovePlusIcons";
@@ -89,6 +97,10 @@ import {
   getDiscoverUndoCreditCount,
   hasDiscoverUndoCredit,
 } from "../lib/discoverUndoCredits";
+import {
+  SPLOVE_ENTITLEMENT_CHANGED_EVENT,
+  type SploveEntitlementChangedDetail,
+} from "../lib/sploveEntitlementEvents";
 import {
   applyLocalProfileViewActionTaken,
   applyLocalProfileViewWithoutAction,
@@ -113,6 +125,21 @@ import {
 import { SecondChancePassCard } from "../components/SecondChancePassCard";
 import { SecondChanceMessageModal } from "../components/SecondChanceMessageModal";
 import { createSecondChanceRequest } from "../services/secondChance.service";
+import { CoupFrancComposerModal } from "../components/coupFranc/CoupFrancComposerModal";
+import { CoupFrancNoCreditsModal } from "../components/coupFranc/CoupFrancNoCreditsModal";
+import { isCoupFrancEnabled } from "../constants/coupFrancFlags";
+import {
+  coupFrancMenuStateFromAccess,
+  isCoupFrancAccessPendingForProfile,
+  type CoupFrancAccess,
+  type CoupFrancAccessReason,
+  type CoupFrancMenuState,
+} from "../lib/coupFrancAccess";
+import { resolveCoupFrancUiAction } from "../lib/coupFrancFlow";
+import { getCoupFrancAccess, logCoupFrancAccessMappedState, sendCoupFranc } from "../services/coupFranc.service";
+import { logCoupFranc, logCoupFrancError } from "../lib/coupFrancDebug";
+import { navigateToCoupFrancOffers } from "../lib/coupFrancNavigation";
+import { DiscoverProfileOverflowMenu, type CoupFrancTapDebug } from "../components/discover/DiscoverProfileOverflowMenu";
 import { uniqueProfilePhotoRefsOrdered } from "../lib/profilePhotoSignedUrl";
 import {
   fetchProfileCrossings,
@@ -144,6 +171,12 @@ import { practiceCompatibilityScore } from "../lib/sportPracticeCompatibilitySco
 import ReferralCard from "../components/referral/ReferralCard";
 import ReferralModal from "../components/referral/ReferralModal";
 import { DiscoverLocalImpactCard } from "../components/discover/DiscoverLocalImpactCard";
+import { DiscoverDestinationSection } from "../components/discover/DiscoverDestinationSection";
+import { DiscoverDestinationSheet } from "../components/discover/DiscoverDestinationSheet";
+import { useTravelDestination } from "../hooks/useTravelDestination";
+import { withViewerTravelFields } from "../lib/travelDestinationDecision";
+import { formatViewerDiscoverCityLabel } from "../lib/travelLocationDisplay";
+import { fetchViewerTravelFields } from "../services/travelDestination.service";
 import { MatchIntroModal } from "../components/match/MatchIntroModal";
 import { hasSeenMatchIntro, markMatchIntroSeen } from "../lib/matchIntroStorage";
 import {
@@ -156,10 +189,15 @@ import {
   getReferralVariant,
   trackReferralEvent,
 } from "../lib/referral";
+import { applyMoveProfileRotationForFeedCommit } from "../lib/moveFirstProfileRotation";
 import {
-  applyMoveProfileRotationForFeedCommit,
-  reapplyColdLaunchMoveProfileRotation,
-} from "../lib/moveFirstProfileRotation";
+  decideDiscoverAgeReload,
+  discoverAgeFingerprint,
+  pinEligibleDiscoverHead,
+  shouldApplyDiscoverLoadResult,
+  sortDiscoverTailPreservingHead,
+  stabilizeDiscoverCommitOrder,
+} from "../lib/discoverFeedStability";
 import {
   countReferralsAsReferrer,
   countReferralsRowsByReferrer,
@@ -167,13 +205,18 @@ import {
 } from "../services/referral.service";
 import { trackEvent, getAbVariant, SECOND_CHANCE_COPY_TEST } from "../lib/analytics";
 import {
+  buildDiscoverSearchViewer,
   hasFiniteDiscoverCoordinates,
+  normalizeDiscoveryRadiusKm,
   takeDiscoverProfilesWithValidGps,
   viewerHasDiscoverSearchCoords,
+  type DiscoverSearchLocationOptions,
 } from "../constants/discoverGeo";
+import { userHasFeature } from "../services/features.service";
+import { FeatureKey } from "../types/features.types";
 import { coerceProfileHeightCm, formatHeightCmForDisplay } from "../lib/profileHeightCm";
 import { deferSecondaryWork } from "../lib/deferSecondaryWork";
-import { modalSheetHostClass, profileSheetClass, usesNativeBottomNavigation } from "../lib/nativeBottomNav";
+import { modalSheetHostClass, profileSheetClass } from "../lib/nativeBottomNav";
 import { clearOauthProcessingLock, isOauthProcessingLocked } from "../lib/oauthCallbackLock";
 import { DEFAULT_SPLOVE_PLAY, type SplovePlayType } from "../lib/splovePlay";
 import { useSplovePlayAccess } from "../hooks/useSplovePlayAccess";
@@ -185,6 +228,8 @@ type Profile = {
   /** May be absent on the Discover feed view depending on the view. */
   city?: string | null;
   birth_date?: string | null;
+  preferred_age_min?: number | null;
+  preferred_age_max?: number | null;
   created_at?: string | null;
   updated_at?: string | null;
   /** Canonical display URL when present; feed may omit this column. */
@@ -193,6 +238,9 @@ type Profile = {
   avatar_url?: string | null;
   portrait_url?: string | null;
   fullbody_url?: string | null;
+  photo_3_url?: string | null;
+  photo_4_url?: string | null;
+  photo_5_url?: string | null;
   sport_feeling?: string | null;
   gender?: string | null;
   looking_for?: string | null;
@@ -228,6 +276,11 @@ type Profile = {
   search_radius_km?: number | null;
   max_distance_km?: number | null;
   discovery_radius_km?: number | null;
+  travel_location_enabled?: boolean | null;
+  travel_latitude?: number | null;
+  travel_longitude?: number | null;
+  travel_city?: string | null;
+  travel_radius_km?: number | null;
   location_updated_at?: string | null;
   is_active_mode?: boolean | null;
   reliability_label?: string | null;
@@ -352,6 +405,9 @@ type DiscoverProfileDetailPreviewProps = {
   onPass: (id: string) => void;
   onClose: () => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
+  coupFrancMenuState: CoupFrancMenuState;
+  coupFrancTapDebug?: CoupFrancTapDebug;
+  onCoupFrancAction: () => void;
 };
 
 function DiscoverProfileDetailPreview({
@@ -368,6 +424,9 @@ function DiscoverProfileDetailPreview({
   onPass,
   onClose,
   t,
+  coupFrancMenuState,
+  coupFrancTapDebug,
+  onCoupFrancAction,
 }: DiscoverProfileDetailPreviewProps) {
   const { primary: photoMainState, secondary: photoSecondState } =
     useDiscoverPreviewPhotoSlots(profile);
@@ -475,28 +534,24 @@ function DiscoverProfileDetailPreview({
               {discoverMenuProfileId === profile.id ? (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-1 min-w-[10rem] overflow-hidden rounded-xl border border-app-border/90 bg-app-card py-1 shadow-lg"
+                  className="absolute right-0 mt-1 min-w-[12rem] overflow-hidden rounded-xl border border-app-border/90 bg-app-card py-1 shadow-lg"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm font-medium text-app-text hover:bg-app-border"
-                    onClick={() => void onBlock(profile.id)}
-                  >
-                    <IconBanSoft size={18} className="shrink-0 text-app-muted" />
-                    {BLOCK_PROFILE_LINK_LABEL}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm font-medium text-app-text hover:bg-app-border"
-                    onClick={() => {
+                  <DiscoverProfileOverflowMenu
+                    profileId={profile.id}
+                    coupFrancMenuState={coupFrancMenuState}
+                    coupFrancTapDebug={coupFrancTapDebug}
+                    onCoupFrancAction={() => {
+                      console.log("[COUP_FRANC] HANDLER ENTER", { profileId: profile.id });
+                      setDiscoverMenuProfileId(null);
+                      onCoupFrancAction();
+                    }}
+                    onBlock={() => void onBlock(profile.id)}
+                    onReportPhoto={() => {
                       setDiscoverMenuProfileId(null);
                       onReportPhoto(profile);
                     }}
-                  >
-                    {t("report_photo")}
-                  </button>
+                    t={t}
+                  />
                 </div>
               ) : null}
             </div>
@@ -1067,14 +1122,14 @@ const DiscoverStackSilhouette = memo(function DiscoverStackSilhouette({
   );
 });
 
-const SWIPE_DAMP = 0.55;
+const SWIPE_DAMP = 1;
 /** Colonnes stables sur `profiles` — pas de champs optionnels / premium (voir mergeOptionalProfileFields). */
 const DISCOVER_PROFILES_DETAIL_SELECT =
-  "id, first_name, birth_date, created_at, updated_at, last_active_at, gender, looking_for, intent, sport_feeling, sport_phrase, height_cm, portrait_url, fullbody_url, avatar_url, main_photo_url, city, latitude, longitude, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, onboarding_sports_with_level_count, is_photo_verified, photo_status, is_active_mode, sport_practice_type, profile_sports(sport_id, level, sports(id, label, slug))";
+  "id, first_name, birth_date, created_at, updated_at, last_active_at, gender, looking_for, intent, sport_feeling, sport_phrase, height_cm, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, avatar_url, main_photo_url, city, latitude, longitude, travel_location_enabled, travel_city, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, onboarding_sports_with_level_count, is_photo_verified, photo_status, is_active_mode, sport_practice_type, profile_sports(sport_id, level, sports(id, label, slug))";
 
 /** Profil viewer Discover : colonnes plates stables (sports via `profile_sports`, optionnels via merge). */
 const DISCOVER_VIEWER_ME_SELECT =
-  "id, first_name, city, latitude, longitude, discovery_radius_km, birth_date, gender, looking_for, intent, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, photo_status, portrait_url, fullbody_url, main_photo_url, sport_match_preference";
+  "id, first_name, city, latitude, longitude, discovery_radius_km, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, birth_date, preferred_age_min, preferred_age_max, gender, looking_for, intent, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, photo_status, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, sport_match_preference";
 
 const DISCOVER_CANDIDATE_HYDRATE_SELECT =
   "id, birth_date, gender, looking_for, intent, height_cm, sport_match_preference, onboarding_sports_count, onboarding_sports_with_level_count, profile_sports(sport_id, level, sports(id, slug, label))";
@@ -1103,6 +1158,7 @@ async function buildAffinityProfileForRewind(input: {
   targetId: string;
   meProfile: Profile;
   mySportMatchKeys: Set<string>;
+  destinationEntitled: boolean;
 }): Promise<ProfileWithAffinity | null> {
   const { data: p, error } = await supabase
     .from("profiles")
@@ -1111,8 +1167,13 @@ async function buildAffinityProfileForRewind(input: {
     .maybeSingle();
   if (error || !p) return null;
   const pRow = p as unknown as Profile;
-  const distById = DISCOVER_BETA_SIMPLE_PIPELINE
-    ? buildClientDiscoverDistanceById(input.meProfile, [
+  const geoOpts: DiscoverSearchLocationOptions = { destinationEntitled: input.destinationEntitled };
+  const searchViewer = buildDiscoverSearchViewer(input.meProfile, geoOpts);
+  const useClientDistances =
+    DISCOVER_BETA_SIMPLE_PIPELINE ||
+    (input.meProfile.travel_location_enabled === true && input.destinationEntitled);
+  const distById = useClientDistances
+    ? buildClientDiscoverDistanceById(searchViewer ?? input.meProfile, [
         { id: input.targetId, latitude: pRow.latitude, longitude: pRow.longitude },
       ])
     : await fetchProfileDistancesOptional([input.targetId]);
@@ -1233,6 +1294,10 @@ type DiscoverSwipeCardProps = {
   /** Pile Discover — carte plein écran, focus émotionnel. */
   immersive?: boolean;
   playAccess: SplovePlayAccess;
+  coupFrancEnabled: boolean;
+  coupFrancMenuState: CoupFrancMenuState;
+  coupFrancTapDebug?: CoupFrancTapDebug;
+  onCoupFrancAction: () => void;
 };
 
 const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
@@ -1251,11 +1316,17 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
   restoredProfileId,
   immersive = false,
   playAccess,
+  coupFrancEnabled,
+  coupFrancMenuState,
+  coupFrancTapDebug,
+  onCoupFrancAction,
 }: DiscoverSwipeCardProps) {
-  const photoState = useMoveProfilePrimaryPhoto(profile, "discover.swipe_card");
-  const photoRaw = photoState.photoRaw;
-  const photoField = photoState.photoField;
-  const photo = photoState.displaySrc ?? "";
+  const galleryState = useMoveProfileGalleryPhotos(profile, "discover.swipe_card");
+  const primaryPhoto = galleryState.photos[0];
+  const photoRaw = primaryPhoto?.ref ?? null;
+  const photoField = null;
+  const photo = primaryPhoto?.displaySrc ?? "";
+  const photoPending = primaryPhoto?.isPending ?? false;
   const showMeetingIntentBadge = Boolean(viewerId && profile.id !== viewerId);
   const strongAffinity = profile.commonSportsCount >= 2;
 
@@ -1286,7 +1357,10 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
       profile,
       extra: { profileId: profile.id, slot: "primary", photoField, photoRaw },
     },
-    { onError: photoState.onImageError, onLoad: photoState.onImageLoad },
+    {
+      onError: primaryPhoto?.onImageError ?? (() => {}),
+      onLoad: primaryPhoto?.onImageLoad ?? (() => {}),
+    },
   );
 
   const [dx, setDx] = useState(0);
@@ -1295,17 +1369,41 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
   const swipeT0Ref = useRef<number | null>(null);
   /** Scroll zone carte Move : différer setPointerCapture jusqu’à intent horizontal. */
   const deferSwipeCaptureRef = useRef(false);
+  const gestureStartedOnScrollRef = useRef(false);
+  const axisLockRef = useRef<"horizontal" | "vertical" | null>(null);
 
   function isMoveCardScrollTarget(target: EventTarget | null): boolean {
     return target instanceof HTMLElement && Boolean(target.closest("[data-move-card-scroll]"));
   }
 
+  const resetSwipeTracking = useCallback(() => {
+    startRef.current = null;
+    swipeT0Ref.current = null;
+    deferSwipeCaptureRef.current = false;
+    gestureStartedOnScrollRef.current = false;
+    axisLockRef.current = null;
+    setDragging(false);
+    setDx(0);
+  }, []);
+
+  const abortSwipeForVerticalScroll = useCallback(() => {
+    startRef.current = null;
+    swipeT0Ref.current = null;
+    deferSwipeCaptureRef.current = false;
+    gestureStartedOnScrollRef.current = false;
+    axisLockRef.current = "vertical";
+    setDragging(false);
+    setDx(0);
+  }, []);
+
   function onSwipeZonePointerDown(e: PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("button")) return;
     startRef.current = { x: e.clientX, y: e.clientY };
     swipeT0Ref.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+    axisLockRef.current = null;
+    gestureStartedOnScrollRef.current = isMoveCardScrollTarget(e.target);
     setDragging(true);
-    deferSwipeCaptureRef.current = isMoveCardScrollTarget(e.target);
+    deferSwipeCaptureRef.current = gestureStartedOnScrollRef.current;
     if (!deferSwipeCaptureRef.current) {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     }
@@ -1315,19 +1413,37 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
     if (startRef.current == null) return;
     const rdx = e.clientX - startRef.current.x;
     const rdy = e.clientY - startRef.current.y;
+    const absX = Math.abs(rdx);
+    const absY = Math.abs(rdy);
+
+    if (axisLockRef.current == null) {
+      const axis = resolveDiscoverSwipeAxis(rdx, rdy);
+      if (axis === "horizontal") {
+        axisLockRef.current = "horizontal";
+      } else if (axis === "vertical" && gestureStartedOnScrollRef.current) {
+        axisLockRef.current = "vertical";
+      }
+    }
+
+    if (axisLockRef.current === "vertical") {
+      abortSwipeForVerticalScroll();
+      return;
+    }
+
     if (deferSwipeCaptureRef.current) {
-      if (Math.abs(rdx) > Math.abs(rdy) && Math.abs(rdx) > 8) {
+      if (axisLockRef.current === "horizontal" || (absX >= absY && absX > 6)) {
         deferSwipeCaptureRef.current = false;
         try {
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         } catch {
           /* ignore */
         }
-      } else if (Math.abs(rdy) > Math.abs(rdx)) {
+      } else {
         return;
       }
     }
-    if (Math.abs(rdx) > Math.abs(rdy) && Math.abs(rdx) > 6) {
+
+    if (absX > absY && absX > 4) {
       e.preventDefault();
     }
     setDx(rdx * SWIPE_DAMP);
@@ -1342,11 +1458,18 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
     }
     const totalDx = e.clientX - startRef.current.x;
     const totalDy = e.clientY - startRef.current.y;
+    const swipeT0 = swipeT0Ref.current;
     startRef.current = null;
     deferSwipeCaptureRef.current = false;
+    axisLockRef.current = null;
     setDragging(false);
 
-    const gesture = resolveDiscoverSwipeGesture(totalDx, totalDy);
+    const elapsedMs =
+      swipeT0 == null
+        ? 0
+        : (typeof performance !== "undefined" ? performance.now() : Date.now()) - swipeT0;
+    const velocityXPxMs = elapsedMs > 0 ? totalDx / elapsedMs : 0;
+    const gesture = resolveDiscoverSwipeGesture(totalDx, totalDy, velocityXPxMs);
 
     if (gesture.kind === "tap") {
       setDx(0);
@@ -1388,6 +1511,8 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
     startRef.current = null;
     swipeT0Ref.current = null;
     deferSwipeCaptureRef.current = false;
+    gestureStartedOnScrollRef.current = false;
+    axisLockRef.current = null;
     setDragging(false);
     setDx(0);
     try {
@@ -1419,7 +1544,7 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
         profile.is_boost_active
           ? "ring-2 ring-fuchsia-400/45 shadow-[0_0_28px_rgba(217,70,239,0.25)] animate-[pulse_2.8s_ease-in-out_infinite]"
           : ""
-      } min-h-0 max-h-[calc(100dvh-11rem)]`
+      } min-h-0 max-h-full`
     : `splove-content-reveal splove-card-premium mb-8 flex max-h-[min(94vh,880px)] min-h-[min(580px,90svh)] flex-col overflow-hidden rounded-[26px] bg-app-card ring-1 ring-white/[0.07] ${
         strongAffinity ? "ring-2 ring-[#FF1E2D]/35" : ""
       } ${
@@ -1435,7 +1560,8 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
         viewerCity={viewerCity}
         mySportMatchKeys={mySportMatchKeys}
         photoUrl={photo}
-        photoPending={photoState.isPending}
+        galleryPhotos={immersive ? galleryState.photos : undefined}
+        photoPending={photoPending}
         showMeetingIntentBadge={showMeetingIntentBadge}
         discoverMenuProfileId={discoverMenuProfileId}
         setDiscoverMenuProfileId={setDiscoverMenuProfileId}
@@ -1449,6 +1575,7 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
         onSwipeZonePointerMove={onSwipeZonePointerMove}
         onSwipeZonePointerUp={onSwipeZonePointerUp}
         onSwipeZonePointerCancel={onSwipeZonePointerCancel}
+        onConsumeSwipeGesture={resetSwipeTracking}
         onOpenDetail={() => onOpenDetail(profile)}
         onBlock={onBlock}
         onReportPhoto={() => onReportPhoto(profile)}
@@ -1459,6 +1586,9 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
         onPhotoError={movePhotoImgHandlers.onError}
         onPhotoLoad={movePhotoImgHandlers.onLoad}
         immersive={immersive}
+        coupFrancMenuState={coupFrancEnabled ? coupFrancMenuState : "unavailable"}
+        coupFrancTapDebug={coupFrancTapDebug}
+        onCoupFrancAction={onCoupFrancAction}
       />
     </article>
   );
@@ -1483,7 +1613,6 @@ export default function Discover() {
     location.pathname === "/move" ||
     location.pathname === "/discover" ||
     location.pathname === "/";
-  const usesNativeIosBottomNav = usesNativeBottomNavigation();
   const setDiscoverUndoNav = useDiscoverUndoNavRegistration();
   const handledPreviewNavKeyRef = useRef<string | null>(null);
   const loadProfilesInFlightRef = useRef(false);
@@ -1498,17 +1627,18 @@ export default function Discover() {
     isProfileLoading,
     refetchProfile,
   } = useAuth();
+  const currentUserId = user?.id ?? session?.user?.id ?? "";
   const playAccess = useSplovePlayAccess();
+  const travelDest = useTravelDestination(currentUserId || null);
   const viewerMeetActive =
     Boolean(profile) &&
     (profile as { is_active_mode?: boolean | null }).is_active_mode === true;
   /** Recharge Discover après changement des préférences d’âge (profil auth `refetchProfile`). */
   const discoverPreferredAgeFingerprint = useMemo(() => {
-    if (!profile || typeof profile !== "object") return "ø:ø";
+    if (!profile || typeof profile !== "object") return discoverAgeFingerprint(undefined, undefined);
     const pr = profile as { preferred_age_min?: unknown; preferred_age_max?: unknown };
-    return `${pr.preferred_age_min ?? "ø"}:${pr.preferred_age_max ?? "ø"}`;
+    return discoverAgeFingerprint(pr.preferred_age_min, pr.preferred_age_max);
   }, [profile]);
-  const currentUserId = user?.id ?? session?.user?.id ?? "";
 
   const mountFeedCacheRef = useRef<DiscoverFeedSessionSnapshot | null>(null);
   const didReadMountCacheRef = useRef(false);
@@ -1532,12 +1662,28 @@ export default function Discover() {
     () => new Set(mountFeedCache?.mySportMatchKeys ?? []),
   );
   const myCity = useMemo(() => {
+    if (travelDest.searchActive && travelDest.state.city.trim()) {
+      return formatViewerDiscoverCityLabel(
+        { travel_location_enabled: true, travel_city: travelDest.state.city },
+        {
+          soonIn: (city) => t("destination.soon_in", { city }),
+          currentCity: (city) => city,
+        },
+      );
+    }
     const raw = profile && typeof profile === "object" ? (profile as { city?: string | null }).city : null;
     if (typeof raw !== "string") return null;
     const short = formatCityDisplay(raw);
     return short !== "" ? short : null;
-  }, [profile]);
-  const [myDiscoveryRadiusKm] = useState<number | null>(null);
+  }, [profile, travelDest.searchActive, travelDest.state.city, t]);
+  const myDiscoveryRadiusKm = useMemo(() => {
+    if (travelDest.searchActive) {
+      const fromTravel = normalizeDiscoveryRadiusKm(travelDest.state.radiusKm);
+      if (fromTravel != null) return fromTravel;
+    }
+    const pr = profile && typeof profile === "object" ? (profile as { discovery_radius_km?: unknown }) : null;
+    return normalizeDiscoveryRadiusKm(pr?.discovery_radius_km);
+  }, [profile, travelDest.searchActive, travelDest.state.radiusKm]);
   const [loading, setLoading] = useState(() => !(mountFeedCache?.feedReady ?? false));
   const [errorMessage, setErrorMessage] = useState(() => mountFeedCache?.errorMessage ?? "");
   const [loadWatchdogEpoch, setLoadWatchdogEpoch] = useState(0);
@@ -1575,14 +1721,20 @@ export default function Discover() {
   const [swipeHistory, setSwipeHistory] = useState<DiscoverSwipeHistoryEntry[]>([]);
   const swipeHistoryRef = useRef<DiscoverSwipeHistoryEntry[]>([]);
   /** Pile locale des profils passés (non vidée au rechargement feed). */
-  const undoStackRef = useRef<ProfileWithAffinity[]>([]);
+  const undoStackRef = useRef<ProfileWithAffinity[]>(
+    (mountFeedCache?.undoStack as ProfileWithAffinity[] | undefined) ?? [],
+  );
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
   const [undoStackTick, setUndoStackTick] = useState(0);
   const [undoCreditTick, setUndoCreditTick] = useState(0);
   const [localUndoCredits, setLocalUndoCredits] = useState(0);
   /** Profils passés localement (évite réapparition immédiate si le feed recharge). */
-  const passedProfileIdsRef = useRef<Set<string>>(new Set());
+  const passedProfileIdsRef = useRef<Set<string>>(new Set(mountFeedCache?.passedProfileIds ?? []));
+  /** Like / blocage déjà décidés dans cette session — un commit réseau ne les réaffiche pas. */
+  const actedProfileIdsRef = useRef<Set<string>>(new Set());
+  /** Carte réellement à l’écran. Empêche un réordonnancement tardif de la remplacer. */
+  const pinnedVisibleProfileIdRef = useRef<string | null>(null);
   const [passedFilterTick, setPassedFilterTick] = useState(0);
   /** Like/pass explicite en cours — ne pas traiter comme « vu sans action ». */
   const explicitSwipeProfileIdRef = useRef<string | null>(null);
@@ -1590,7 +1742,9 @@ export default function Discover() {
   const previewProfileIdRef = useRef<string | null>(null);
   previewProfileIdRef.current = previewProfile?.id ?? null;
   const profileViewOrderingRef = useRef<DiscoverProfileViewOrderingState>(
-    createEmptyProfileViewOrderingState(),
+    mountFeedCache
+      ? deserializeProfileViewOrdering(mountFeedCache.profileViewOrdering)
+      : createEmptyProfileViewOrderingState(),
   );
   const [profileViewOrderTick, setProfileViewOrderTick] = useState(0);
   const skeletonLogKeyRef = useRef<string | null>(null);
@@ -1611,8 +1765,13 @@ export default function Discover() {
   const feedReadyRef = useRef(feedReady);
   feedReadyRef.current = feedReady;
 
-  /** Vide la pile affichée — skeleton immédiat (avant le async loadProfiles). */
-  const beginMoveFeedLoad = useCallback(() => {
+  /**
+   * Premier chargement : vide la pile et montre le skeleton.
+   * `preserveVisible` : un rafraîchissement ne retire pas la carte déjà à l’écran.
+   */
+  const beginMoveFeedLoad = useCallback((options?: { preserveVisible?: boolean }) => {
+    if (options?.preserveVisible) return;
+    pinnedVisibleProfileIdRef.current = null;
     setFeedReady(false);
     setStableProfiles([]);
     setProfiles([]);
@@ -1625,12 +1784,11 @@ export default function Discover() {
   const profilesCardStack = useMemo(
     () => {
       if (!feedReady) return [];
-      return orderDiscoverProfilesByProfileViews(
-        takeDiscoverProfilesWithValidGps(
-          stableProfiles.filter((p) => !passedProfileIdsRef.current.has(p.id)),
-        ),
-        profileViewOrderingRef.current,
+      const filtered = takeDiscoverProfilesWithValidGps(
+        stableProfiles.filter((p) => !passedProfileIdsRef.current.has(p.id)),
       );
+      const ordered = orderDiscoverProfilesByProfileViews(filtered, profileViewOrderingRef.current);
+      return pinEligibleDiscoverHead(ordered, pinnedVisibleProfileIdRef.current);
     },
     [feedReady, stableProfiles, passedFilterTick, profileViewOrderTick],
   );
@@ -1652,7 +1810,9 @@ export default function Discover() {
     profilesCardStack.length > 0;
 
   useEffect(() => {
-    topProfileIdRef.current = profilesCardStack[0]?.id ?? null;
+    const id = profilesCardStack[0]?.id ?? null;
+    topProfileIdRef.current = id;
+    pinnedVisibleProfileIdRef.current = id;
   }, [profilesCardStack]);
 
   useEffect(() => {
@@ -1667,6 +1827,7 @@ export default function Discover() {
     if (explicitSwipeProfileIdRef.current === profileId) return;
     if (passedProfileIdsRef.current.has(profileId)) return;
 
+    pinnedVisibleProfileIdRef.current = null;
     profileViewOrderingRef.current = applyLocalProfileViewWithoutAction(
       profileViewOrderingRef.current,
       profileId,
@@ -1698,6 +1859,19 @@ export default function Discover() {
   const [secondChanceTarget, setSecondChanceTarget] = useState<ProfileWithAffinity | null>(null);
   const [secondChanceModalOpen, setSecondChanceModalOpen] = useState(false);
   const [secondChanceToast, setSecondChanceToast] = useState<string | null>(null);
+  const coupFrancEnabled = isCoupFrancEnabled();
+  const [coupFrancTarget, setCoupFrancTarget] = useState<ProfileWithAffinity | null>(null);
+  const [coupFrancComposerOpen, setCoupFrancComposerOpen] = useState(false);
+  const coupFrancPhoto = useUserMainPhotoDisplay(
+    coupFrancComposerOpen ? coupFrancTarget : null,
+    { context: "coup_franc_composer" },
+  );
+  const [coupFrancNoCreditsOpen, setCoupFrancNoCreditsOpen] = useState(false);
+  const [coupFrancAccessMap, setCoupFrancAccessMap] = useState<Map<string, CoupFrancAccess>>(new Map());
+  const [coupFrancAccessPending, setCoupFrancAccessPending] = useState<Set<string>>(() => new Set());
+  const [coupFrancRemainingCredits, setCoupFrancRemainingCredits] = useState(0);
+  const [coupFrancToast, setCoupFrancToast] = useState<string | null>(null);
+  const coupFrancSendLockRef = useRef(false);
   const [pendingMatchIntro, setPendingMatchIntro] = useState<{
     conversationId: string;
     partnerFirstName: string | null;
@@ -1742,6 +1916,11 @@ export default function Discover() {
     return isLastSwipeRewindable(rewindStatus.last_action);
   }, [rewindStatus]);
 
+  const hasServerUndoRight =
+  rewindStatus?.can_rewind === true &&
+  (rewindStatus.has_undo_feature === true ||
+    (rewindStatus.undo_credits ?? 0) > 0);
+
   const profileUndoFlags = useMemo(() => {
     const row = (profile as Record<string, unknown> | null) ?? null;
     return {
@@ -1761,6 +1940,7 @@ export default function Discover() {
     const hasLocalStack = undoStackRef.current.length > 0;
     if (!hasLocalStack) return false;
     const hasUndoRight =
+    hasServerUndoRight ||  
       localUndoCredits > 0 ||
       hasDiscoverUndoCredit(currentUserId) ||
       profileUndoFlags.hasUndoFeature ||
@@ -1768,7 +1948,7 @@ export default function Discover() {
       profileUndoFlags.profileCanRewind ||
       profileUndoFlags.packSplovePlusIncludesUndo;
     return hasUndoRight;
-  }, [undoStackTick, undoCreditTick, localUndoCredits, currentUserId, profileUndoFlags]);
+  }, [undoStackTick, undoCreditTick, localUndoCredits, currentUserId, profileUndoFlags, hasServerUndoRight]); 
 
   useEffect(() => {
     if (!isMoveRoute) return;
@@ -1792,6 +1972,7 @@ export default function Discover() {
     [currentUserId],
   );
   const [referralModalOpen, setReferralModalOpen] = useState(false);
+  const [destinationSheetOpen, setDestinationSheetOpen] = useState(false);
   const [referralCodeState, setReferralCodeState] = useState<string | null>(null);
   const inviteViewTrackedRef = useRef(false);
   const referralModalWasOpenRef = useRef(false);
@@ -1890,6 +2071,14 @@ export default function Discover() {
   const hydratedMountCacheRef = useRef(false);
   const prevDiscoverUserIdRef = useRef<string | null>(null);
   const prevAgeFingerprintRef = useRef<string | null>(null);
+  /** Tranche d’âge réellement utilisée par le dernier feed commité. */
+  const feedAgeFingerprintRef = useRef<string | null>(null);
+  /** Changement d’âge arrivé pendant le premier chargement, décidé au commit. */
+  const pendingAgeFingerprintRef = useRef<string | null>(null);
+  /** Dernière fermeture de loadProfiles (évite un reload d’âge avec un profil auth périmé). */
+  const loadProfilesLatestRef = useRef<(options?: { force?: boolean }) => Promise<void>>(
+    async () => {},
+  );
 
   useEffect(() => {
     if (hydratedMountCacheRef.current || !mountFeedCache) return;
@@ -1932,13 +2121,25 @@ export default function Discover() {
 
   useEffect(() => {
     if (!currentUserId) {
+      discoverLoadGenerationRef.current += 1;
+      loadProfilesInFlightRef.current = false;
       clearDiscoverFeedSessionCache();
       prevDiscoverUserIdRef.current = null;
+      feedAgeFingerprintRef.current = null;
+      pendingAgeFingerprintRef.current = null;
+      pinnedVisibleProfileIdRef.current = null;
+      actedProfileIdsRef.current = new Set();
       return;
     }
     const prev = prevDiscoverUserIdRef.current;
     if (prev && prev !== currentUserId) {
+      discoverLoadGenerationRef.current += 1;
+      loadProfilesInFlightRef.current = false;
       clearDiscoverFeedSessionCache();
+      feedAgeFingerprintRef.current = null;
+      pendingAgeFingerprintRef.current = null;
+      pinnedVisibleProfileIdRef.current = null;
+      actedProfileIdsRef.current = new Set();
       beginMoveFeedLoad();
       passedProfileIdsRef.current = new Set();
       profileViewOrderingRef.current = createEmptyProfileViewOrderingState();
@@ -2148,6 +2349,223 @@ export default function Discover() {
   }, [secondChanceToast]);
 
   useEffect(() => {
+    if (!coupFrancToast) return;
+    const tm = window.setTimeout(() => setCoupFrancToast(null), 4000);
+    return () => window.clearTimeout(tm);
+  }, [coupFrancToast]);
+
+  const mapCoupFrancSendErr = useCallback(
+    (code: string) => {
+      if (code === "invalid_message") return t("coup_franc.err_invalid");
+      if (code === "no_credits") return t("coup_franc.err_no_credits");
+      if (code === "already_sent" || code === "already_exists") return t("coup_franc.err_already");
+      if (code === "already_matched") return t("coup_franc.err_matched");
+      if (code === "blocked") return t("coup_franc.err_blocked");
+      if (code === "own_profile") return t("coup_franc.err_own_profile");
+      if (code === "not_authenticated") return t("error");
+      return t("coup_franc.err_generic");
+    },
+    [t],
+  );
+
+  const mapCoupFrancAccessErr = useCallback(
+    (reason: CoupFrancAccessReason | undefined) => {
+      if (reason === "already_sent") return t("coup_franc.err_already");
+      if (reason === "no_credits") return t("coup_franc.err_no_credits");
+      if (reason === "already_matched") return t("coup_franc.err_matched");
+      if (reason === "blocked") return t("coup_franc.err_blocked");
+      if (reason === "own_profile") return t("coup_franc.err_own_profile");
+      if (reason === "invalid_recipient") return t("coup_franc.err_generic");
+      if (reason === "not_authenticated") return t("error");
+      return t("coup_franc.err_generic");
+    },
+    [t],
+  );
+
+  const refreshCoupFrancAccess = useCallback(async (recipientId: string) => {
+    if (!coupFrancEnabled || !recipientId) return null;
+    setCoupFrancAccessPending((prev) => {
+      const next = new Set(prev);
+      next.add(recipientId);
+      return next;
+    });
+    try {
+      const access = await getCoupFrancAccess(recipientId);
+      setCoupFrancAccessMap((prev) => {
+        const next = new Map(prev);
+        next.set(recipientId, access);
+        return next;
+      });
+      setCoupFrancRemainingCredits(access.remainingCredits);
+      logCoupFrancAccessMappedState(recipientId, access, {
+        accessPending: false,
+      });
+      return access;
+    } finally {
+      setCoupFrancAccessPending((prev) => {
+        const next = new Set(prev);
+        next.delete(recipientId);
+        return next;
+      });
+    }
+  }, [coupFrancEnabled]);
+
+  const topDiscoverProfileId = profilesCardStack[0]?.id ?? null;
+
+  const resolveCoupFrancAccessContext = useCallback(
+    (profileId: string) => {
+      const access = coupFrancAccessMap.get(profileId);
+      const accessPending = isCoupFrancAccessPendingForProfile(profileId, access, {
+        pendingProfileIds: coupFrancAccessPending,
+        watchProfileIds: [topDiscoverProfileId, discoverMenuProfileId, previewProfile?.id],
+      });
+      return { access, accessPending };
+    },
+    [
+      coupFrancAccessMap,
+      coupFrancAccessPending,
+      discoverMenuProfileId,
+      previewProfile?.id,
+      topDiscoverProfileId,
+    ],
+  );
+
+  const buildCoupFrancTapDebug = useCallback(
+    (profileId: string): CoupFrancTapDebug => {
+      const { access, accessPending } = resolveCoupFrancAccessContext(profileId);
+      return {
+        profileId,
+        menuState: coupFrancMenuStateFromAccess(access, { accessPending }),
+        canSend: access?.canSend ?? null,
+        remainingCredits: access?.remainingCredits ?? null,
+        reason: access?.reason ?? null,
+        accessPending,
+      };
+    },
+    [resolveCoupFrancAccessContext],
+  );
+
+  useEffect(() => {
+    if (!coupFrancEnabled || !topDiscoverProfileId) return;
+    void refreshCoupFrancAccess(topDiscoverProfileId);
+  }, [coupFrancEnabled, topDiscoverProfileId, refreshCoupFrancAccess]);
+
+  useEffect(() => {
+    if (!coupFrancEnabled || !discoverMenuProfileId) return;
+    void refreshCoupFrancAccess(discoverMenuProfileId);
+  }, [coupFrancEnabled, discoverMenuProfileId, refreshCoupFrancAccess]);
+
+  useEffect(() => {
+    if (!coupFrancEnabled || !previewProfile?.id) return;
+    void refreshCoupFrancAccess(previewProfile.id);
+  }, [coupFrancEnabled, previewProfile?.id, refreshCoupFrancAccess]);
+
+  useEffect(() => {
+    if (!coupFrancEnabled) return;
+    const onEntitlementChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<SploveEntitlementChangedDetail>).detail;
+      const uid = currentUserIdRef.current;
+      if (detail?.userId && uid && detail.userId !== uid) return;
+      setCoupFrancAccessMap(new Map());
+      const ids = [topDiscoverProfileId, discoverMenuProfileId, previewProfile?.id].filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      );
+      for (const id of ids) {
+        void refreshCoupFrancAccess(id);
+      }
+    };
+    window.addEventListener(SPLOVE_ENTITLEMENT_CHANGED_EVENT, onEntitlementChanged);
+    return () => window.removeEventListener(SPLOVE_ENTITLEMENT_CHANGED_EVENT, onEntitlementChanged);
+  }, [
+    coupFrancEnabled,
+    topDiscoverProfileId,
+    discoverMenuProfileId,
+    previewProfile?.id,
+    refreshCoupFrancAccess,
+  ]);
+
+  const resolveCoupFrancMenuState = useCallback(
+    (profileId: string): CoupFrancMenuState => {
+      if (!coupFrancEnabled) return "unavailable";
+      const { access, accessPending } = resolveCoupFrancAccessContext(profileId);
+      return coupFrancMenuStateFromAccess(access, { accessPending });
+    },
+    [coupFrancEnabled, resolveCoupFrancAccessContext],
+  );
+
+  const applyCoupFrancUiAction = useCallback(
+    (profile: ProfileWithAffinity, action: ReturnType<typeof resolveCoupFrancUiAction>) => {
+      if (action.type === "send_message_via_coup_franc") {
+        logCoupFranc("opening composer");
+        setCoupFrancTarget(profile);
+        setCoupFrancComposerOpen(true);
+        setCoupFrancNoCreditsOpen(false);
+        return;
+      }
+      setCoupFrancComposerOpen(false);
+      setCoupFrancTarget(null);
+      if (action.type === "open_purchase") {
+        setCoupFrancNoCreditsOpen(true);
+        return;
+      }
+      if (action.type === "already_sent") {
+        setCoupFrancToast(t("coup_franc.err_already"));
+        return;
+      }
+      setCoupFrancNoCreditsOpen(false);
+      const msg = mapCoupFrancAccessErr(action.reason);
+      logCoupFrancError(msg);
+      setCoupFrancToast(msg);
+    },
+    [mapCoupFrancAccessErr, t],
+  );
+
+  const handleCoupFrancAction = useCallback(
+    async (profile: ProfileWithAffinity) => {
+      if (!coupFrancEnabled) {
+        logCoupFrancError("feature disabled");
+        return;
+      }
+      logCoupFranc(`target user: ${profile.id}`);
+      setDiscoverMenuProfileId(null);
+
+      const { access: cachedAccess, accessPending } = resolveCoupFrancAccessContext(profile.id);
+      const menuState = resolveCoupFrancMenuState(profile.id);
+      console.log("[COUP_FRANC] TAP STATE", {
+        profileId: profile.id,
+        menuState,
+        canSend: cachedAccess?.canSend ?? null,
+        remainingCredits: cachedAccess?.remainingCredits ?? null,
+        reason: cachedAccess?.reason ?? null,
+        accessPending,
+      });
+
+      if (accessPending || cachedAccess != null) {
+        applyCoupFrancUiAction(
+          profile,
+          resolveCoupFrancUiAction(cachedAccess, { accessPending }),
+        );
+      }
+
+      const access = await refreshCoupFrancAccess(profile.id);
+      if (!access) {
+        logCoupFrancError("refresh returned null");
+        return;
+      }
+
+      logCoupFranc("entitlement (fresh)", access);
+      applyCoupFrancUiAction(profile, resolveCoupFrancUiAction(access));
+    },
+    [
+      applyCoupFrancUiAction,
+      coupFrancEnabled,
+      refreshCoupFrancAccess,
+      resolveCoupFrancAccessContext,
+      resolveCoupFrancMenuState,
+    ],
+  );
+
+  useEffect(() => {
     const active = boostStats.isActive;
     if (prevBoostActiveRef.current && !active) {
       setBoostLifecycleMessage(
@@ -2166,9 +2584,18 @@ export default function Discover() {
       if (t.closest?.("[data-discover-menu-root]")) return;
       setDiscoverMenuProfileId(null);
     };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("click", onDoc, true);
+    return () => document.removeEventListener("click", onDoc, true);
   }, [discoverMenuProfileId]);
+
+  /** SPLove+ : ouvrir la sheet Destination déjà montée sur Move (pas une seconde UI). */
+  useEffect(() => {
+    if (!currentUserId) return;
+    const navState = location.state as { openDestinationSheet?: boolean } | null;
+    if (navState?.openDestinationSheet !== true) return;
+    setDestinationSheetOpen(true);
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [currentUserId, location.key, location.pathname, location.state, navigate]);
 
   /** SPLove+ / navigation externe : ouvrir la même modale « fiche » que le tap sur une carte Discover. */
   useEffect(() => {
@@ -2227,17 +2654,28 @@ export default function Discover() {
                 profile_sports: meProfileSportRows as unknown as NonNullable<Profile["profile_sports"]>,
               };
 
-        if (!viewerHasDiscoverSearchCoords(meProfile)) {
+        if (!viewerHasDiscoverSearchCoords(meProfile, {
+          destinationEntitled: travelDest.access.entitled,
+        })) {
           console.warn(
             "[Discover audit] VIEWER_SEARCH_GEO_BLOCKED (navigation) — lat/lng/radius invalide.",
             {
               latitude: meProfile.latitude ?? null,
               longitude: meProfile.longitude ?? null,
               discovery_radius_km: meProfile.discovery_radius_km ?? null,
+              travel_location_enabled: meProfile.travel_location_enabled ?? null,
+              travel_latitude: meProfile.travel_latitude ?? null,
+              travel_longitude: meProfile.travel_longitude ?? null,
+              travel_radius_km: meProfile.travel_radius_km ?? null,
             },
           );
           return;
         }
+
+        const searchViewerNav =
+          buildDiscoverSearchViewer(meProfile, {
+            destinationEntitled: travelDest.access.entitled,
+          }) ?? meProfile;
 
         let p = candRes.data as Profile | null;
         if (!p || candRes.error) {
@@ -2279,8 +2717,11 @@ export default function Discover() {
         }
 
         const sportsSet = collectSportMatchKeysFromProfile(meProfile);
-        const distById = DISCOVER_BETA_SIMPLE_PIPELINE
-          ? buildClientDiscoverDistanceById(meProfile, [
+        const useClientDistancesNav =
+          DISCOVER_BETA_SIMPLE_PIPELINE ||
+          (meProfile.travel_location_enabled === true && travelDest.access.entitled);
+        const distById = useClientDistancesNav
+          ? buildClientDiscoverDistanceById(searchViewerNav, [
               { id: requestedProfileId, latitude: p.latitude, longitude: p.longitude },
             ])
           : await fetchProfileDistancesOptional([requestedProfileId]);
@@ -2288,7 +2729,7 @@ export default function Discover() {
 
         const discover = buildDiscoverScore(p, {
           mySportMatchKeys: sportsSet,
-          myProfile: meProfile,
+          myProfile: searchViewerNav,
           distanceKmOverride: distanceKm ?? undefined,
         });
         let common = 0;
@@ -2396,15 +2837,29 @@ export default function Discover() {
 
   useEffect(() => {
     const prev = prevAgeFingerprintRef.current;
-    prevAgeFingerprintRef.current = discoverPreferredAgeFingerprint;
-    if (prev === null || prev === discoverPreferredAgeFingerprint) return;
-    if (!user?.id) return;
+    const next = discoverPreferredAgeFingerprint;
+    prevAgeFingerprintRef.current = next;
+    const decision = decideDiscoverAgeReload({
+      previousFingerprint: prev,
+      nextFingerprint: next,
+      appliedFingerprint: feedAgeFingerprintRef.current,
+      loadInFlight: loadProfilesInFlightRef.current,
+    });
+    if (decision === "ignore" || !user?.id) return;
+    if (decision === "defer") {
+      pendingAgeFingerprintRef.current = next;
+      return;
+    }
+    if (loadProfilesInFlightRef.current) {
+      discoverLoadGenerationRef.current += 1;
+      loadProfilesInFlightRef.current = false;
+      loadProfilesPendingReloadRef.current = false;
+    }
     clearDiscoverFeedSessionCache();
-    beginMoveFeedLoad();
-    void loadProfiles({ force: true }).catch((e) => {
+    void loadProfilesLatestRef.current({ force: true }).catch((e) => {
       console.warn("[Discover diagnostics] loadProfiles age pref change rejected", e);
     });
-  }, [discoverPreferredAgeFingerprint, user?.id, beginMoveFeedLoad]);
+  }, [discoverPreferredAgeFingerprint, user?.id]);
 
   useEffect(() => {
     if (!user?.id || !loading) return;
@@ -2425,10 +2880,11 @@ export default function Discover() {
           delayMs: delay,
         });
         window.setTimeout(() => {
-          // Libère un éventuel loadProfiles bloqué pour permettre un nouvel essai.
+          // Invalide le chargement en cours avant d’en lancer un autre.
+          discoverLoadGenerationRef.current += 1;
           loadProfilesInFlightRef.current = false;
           loadProfilesPendingReloadRef.current = false;
-          void loadProfiles({ force: true }).catch((e) => {
+          void loadProfilesLatestRef.current({ force: true }).catch((e) => {
             console.warn("[Discover] silent auto-retry rejected", e);
           });
           setLoadWatchdogEpoch((n) => n + 1);
@@ -2451,11 +2907,10 @@ export default function Discover() {
   useEffect(() => {
     if (!hasPlus || !feedReady) return;
     patchDiscoverStackProfiles((prev) => {
-      if (prev.length === 0) return prev;
-      const sorted = [...prev].sort((a, b) => sortDiscoverProfileStack(a, b, true));
-      return reapplyColdLaunchMoveProfileRotation(currentUserId, sorted);
+      if (prev.length <= 1) return prev;
+      return sortDiscoverTailPreservingHead(prev, (a, b) => sortDiscoverProfileStack(a, b, true));
     });
-  }, [hasPlus, feedReady, patchDiscoverStackProfiles, currentUserId]);
+  }, [hasPlus, feedReady, patchDiscoverStackProfiles]);
 
   async function loadProfiles(options?: { force?: boolean }) {
     const force = options?.force ?? false;
@@ -2464,13 +2919,21 @@ export default function Discover() {
     }
     if (loadProfilesInFlightRef.current) {
       loadProfilesPendingReloadRef.current = true;
-      if (force) beginMoveFeedLoad();
+      if (force) beginMoveFeedLoad({ preserveVisible: true });
       return;
     }
     const loadGeneration = ++discoverLoadGenerationRef.current;
     loadProfilesInFlightRef.current = true;
-    console.log("MOVE_FEED_LOADING", { force, loadGeneration });
-    beginMoveFeedLoad();
+    const preserveVisibleFeed =
+      force && feedReadyRef.current && stableProfilesPersistRef.current.length > 0;
+    const isStaleLoad = () => {
+      if (shouldApplyDiscoverLoadResult(loadGeneration, discoverLoadGenerationRef.current)) return false;
+      console.warn("[Discover] ignoring stale loadProfiles", { loadGeneration });
+      return true;
+    };
+    console.log("MOVE_FEED_LOADING", { force, loadGeneration, preserveVisibleFeed });
+    moveDebug("start", { viewerId: currentUserId, force, loadGeneration });
+    beginMoveFeedLoad(preserveVisibleFeed ? { preserveVisible: true } : undefined);
     if (!currentUserId) {
       if (import.meta.env.DEV) {
         console.info("[Discover diagnostics] early_return", {
@@ -2489,17 +2952,19 @@ export default function Discover() {
     let resultCount = 0;
     const perf = createDiscoverLoadPerfRun({ loadGeneration, force });
     const tProfileViewsStart = perf.markStart();
-    const profileViewsOrderingPromise = fetchDiscoverProfileViewOrderingState(currentUserId).then(
-      (state) => {
-        // Si plus lent que la race 400ms, le settle complet apparaît quand même en console.
+    const profileViewsOrderingPromise = fetchDiscoverProfileViewOrderingState(currentUserId)
+      .then((state) => {
         console.info("[Discover perf]", {
           step: "profile_views_full_settle",
           ms: Math.round((perf.markStart() - tProfileViewsStart) * 10) / 10,
           loadGeneration,
         });
         return state;
-      },
-    );
+      })
+      .catch((e) => {
+        console.warn("[Discover] profile views ordering", e);
+        return createEmptyProfileViewOrderingState();
+      });
     /** Exclusions démarrées immédiatement (chevauchement avec feed + scoring) — ne plus les enchaîner après. */
     const exclusionsPromise = DISCOVER_BETA_SIMPLE_PIPELINE
       ? Promise.all([
@@ -2508,6 +2973,11 @@ export default function Discover() {
           perf.measureAsync("blocks", () => fetchBlockExclusionDetail(currentUserId)),
         ])
       : null;
+    if (exclusionsPromise) {
+      void exclusionsPromise.catch((e) => {
+        console.warn("[Discover] exclusions", e);
+      });
+    }
     try {
       console.log("[Discover feed] currentUserId:", currentUserId);
       void (async () => {
@@ -2519,8 +2989,11 @@ export default function Discover() {
       })();
 
       const viewerAuthId = user?.id ?? currentUserId;
+      const destGeoOpts: DiscoverSearchLocationOptions = {
+        destinationEntitled: travelDest.access.entitled,
+      };
       const authViewer =
-        profile?.id === viewerAuthId && viewerHasDiscoverSearchCoords(profile as Profile)
+        profile?.id === viewerAuthId && viewerHasDiscoverSearchCoords(profile as Profile, destGeoOpts)
           ? (profile as Profile)
           : null;
 
@@ -2533,6 +3006,7 @@ export default function Discover() {
         errors: [],
       };
       let feedResultEarly: Awaited<ReturnType<typeof fetchDiscoverFeedAlive>> | null = null;
+      let destinationEntitled = false;
 
       let meRes: { data: unknown; error: { code?: string; message?: string } | null };
       let meSportsRes: { data: unknown; error: { message?: string } | null };
@@ -2559,21 +3033,25 @@ export default function Discover() {
           const feedPromise = perf.measureAsync("rpc_fetchDiscoverFeedAlive", () =>
             fetchDiscoverFeedAlive(12, currentUserId),
           );
-          const [meResLocal, meSportsResLocal, feedFetched] = await Promise.all([
+          const destPromise = userHasFeature(FeatureKey.destination);
+          const [meResLocal, meSportsResLocal, feedFetched, destEntitledLocal] = await Promise.all([
             mePromise,
             sportsPromise,
             feedPromise,
+            destPromise,
           ]);
           meRes = meResLocal;
           meSportsRes = meSportsResLocal;
           feedLocal = feedFetched;
+          destinationEntitled = destEntitledLocal === true;
         } catch (e) {
           console.warn("[Discover] loadProfiles beta bootstrap", e);
           throw e;
         }
         feedResultEarly = feedLocal;
       } else {
-        const [likedLocal, matchedLocal, meResLocal, meSportsResLocal, blockLocal] = await Promise.all([
+        const [likedLocal, matchedLocal, meResLocal, meSportsResLocal, blockLocal, destEntitledLocal] =
+          await Promise.all([
           perf.measureAsync("likes", () => fetchOutgoingLikedUserIds(currentUserId)),
           perf.measureAsync("matches", () => fetchMatchedUserIds(currentUserId)),
           perf.measureAsync(
@@ -2590,12 +3068,14 @@ export default function Discover() {
           ),
           supabase.from("profile_sports").select("sport_id, sports(id, slug, label)").eq("profile_id", viewerAuthId),
           perf.measureAsync("blocks", () => fetchBlockExclusionDetail(currentUserId)),
+          userHasFeature(FeatureKey.destination),
         ]);
         likedIds = likedLocal;
         matchedIds = matchedLocal;
         meRes = meResLocal;
         meSportsRes = meSportsResLocal;
         blockDetail = blockLocal;
+        destinationEntitled = destEntitledLocal === true;
       }
 
       const meProfileSportRows = Array.isArray(meSportsRes.data) ? meSportsRes.data : [];
@@ -2614,7 +3094,38 @@ export default function Discover() {
       if (!(typeof sportPrefRaw === "string" && sportPrefRaw.trim().length > 0)) {
         meProfile = await ensureViewerSportMatchPreferenceLoaded(meProfile, viewerAuthId);
       }
+      const travelRow = await fetchViewerTravelFields(viewerAuthId);
+      if (travelRow) {
+        meProfile = withViewerTravelFields(meProfile, travelRow);
+      }
+      if (meProfile.preferred_age_min === undefined && meProfile.preferred_age_max === undefined) {
+        const { data: ageRow, error: ageErr } = await supabase
+          .from("profiles")
+          .select("preferred_age_min, preferred_age_max")
+          .eq("id", viewerAuthId)
+          .maybeSingle();
+        if (ageErr) {
+          console.warn("[Discover] viewer preferred age", ageErr.message);
+        } else if (ageRow) {
+          const row = ageRow as { preferred_age_min?: number | null; preferred_age_max?: number | null };
+          meProfile = {
+            ...meProfile,
+            preferred_age_min: row.preferred_age_min ?? null,
+            preferred_age_max: row.preferred_age_max ?? null,
+          };
+        }
+      }
+      if (isStaleLoad()) return;
       logSportMatchPreferenceScoringTrace("viewer_after_profile_load", meProfile.sport_match_preference);
+
+      logLegalProfilesSelect({
+        logContext: authViewer ? "Discover.viewer_profile.auth_cache" : "Discover.viewer_profile.profiles_select",
+        userId: viewerAuthId,
+        usedSelect: authViewer ? null : DISCOVER_VIEWER_ME_SELECT,
+        profileSource: authViewer ? "auth_cache" : "supabase",
+        updatesAuthProfile: false,
+        row: meRes.data != null ? (meRes.data as Record<string, unknown>) : null,
+      });
 
       if (meSportsRes.error) {
         console.warn("[Discover] viewer profile_sports query failed:", meSportsRes.error.message);
@@ -2661,13 +3172,19 @@ export default function Discover() {
             current_profile_fetch_error: meRes.error ?? null,
           });
         }
+        if (isStaleLoad()) return;
+        if (preserveVisibleFeed) {
+          setLoading(false);
+          perf.scheduleReactRenderMeasure();
+          perf.finishCriticalPath({ early_return: "viewer_profile_missing_preserved" });
+          return;
+        }
         setErrorMessage("Impossible de charger ton profil courant.");
         setViewerGeoBlocked(false);
         setProfiles([]);
         setStableProfiles([]);
         swipeHistoryRef.current = [];
         setSwipeHistory([]);
-        if (loadGeneration !== discoverLoadGenerationRef.current) return;
         setLoading(false);
         setFeedReady(true);
         perf.scheduleReactRenderMeasure();
@@ -2696,7 +3213,7 @@ export default function Discover() {
         console.warn("[Discover feed] blocks exclusion RPC errors:", blockDetail.errors);
       }
 
-      if (!viewerHasDiscoverSearchCoords(meProfile)) {
+      if (!viewerHasDiscoverSearchCoords(meProfile, { destinationEntitled })) {
         console.warn(
           "[Discover audit] VIEWER_SEARCH_GEO_BLOCKED — Latitude, longitude ou discovery_radius_km (10 / 25 / 50 / 100) manquant ou invalide. Discover ne charge pas le feed.",
           {
@@ -2706,14 +3223,15 @@ export default function Discover() {
             city: meProfile.city ?? null,
           },
         );
+        if (isStaleLoad()) return;
         setViewerGeoBlocked(true);
         setSwipeHistory([]);
         swipeHistoryRef.current = [];
         setProfiles([]);
         setStableProfiles([]);
+        pinnedVisibleProfileIdRef.current = null;
         setErrorMessage("");
         discoverLogStageCount("viewer geo/radius incomplete — skip feed", 0);
-        if (loadGeneration !== discoverLoadGenerationRef.current) return;
         discoverAutoRetryCountRef.current = 0;
         setLoading(false);
         setFeedReady(true);
@@ -2721,6 +3239,7 @@ export default function Discover() {
         perf.finishCriticalPath({ early_return: "viewer_geo_blocked" });
         return;
       }
+      const searchViewer = buildDiscoverSearchViewer(meProfile, { destinationEntitled })!;
       if (typeof meProfile.city !== "string" || !meProfile.city.trim()) {
         console.warn(
           "[Discover audit] VIEWER_CITY_EMPTY — Coordonnées OK mais city vide (données profil incomplet pour l’affichage lieu).",
@@ -2741,7 +3260,22 @@ export default function Discover() {
         }
       }
       if (feedResult.error && feedResult.rows.length === 0) {
-        console.warn("[Discover feed] feed load failed", { message: feedResult.error });
+        moveDebugSupabaseError(
+          "error",
+          feedResult.errorMeta?.query ?? "get_discover_feed_alive",
+          feedResult.errorMeta ?? { message: feedResult.error },
+          {
+            source: feedResult.source,
+            rpcFailedFirst: true,
+            likesYouUsesDirectProfilesSelect: true,
+            moveUsesRpcGetDiscoverFeedAlive: true,
+          },
+        );
+        console.warn("[Discover feed] feed load failed", {
+          message: feedResult.error,
+          source: feedResult.source,
+          errorMeta: feedResult.errorMeta,
+        });
         if (import.meta.env.DEV) {
           console.info("[Discover diagnostics] early_return", {
             stage: "get_discover_feed_alive",
@@ -2749,11 +3283,17 @@ export default function Discover() {
             error_message: feedResult.error,
           });
         }
+        if (isStaleLoad()) return;
+        if (preserveVisibleFeed) {
+          setLoading(false);
+          perf.scheduleReactRenderMeasure();
+          perf.finishCriticalPath({ early_return: "feed_load_failed_preserved" });
+          return;
+        }
         setErrorMessage(discoverFetchFailedMsg(language));
         setViewerGeoBlocked(false);
         setStableProfiles([]);
         setProfiles([]);
-        if (loadGeneration !== discoverLoadGenerationRef.current) return;
         setLoading(false);
         setFeedReady(true);
         perf.scheduleReactRenderMeasure();
@@ -2779,6 +3319,12 @@ export default function Discover() {
           feed_reason: row.feed_reason,
         }))
         .filter((p) => hasFiniteDiscoverCoordinates(p));
+      moveDebug("profiles_before_filters", {
+        source: feedResult.source,
+        count: profilesFromRpc.length,
+        names: profilesFromRpc.map((p) => p.first_name ?? null).filter(Boolean),
+        ids: profilesFromRpc.map((p) => p.id),
+      });
       console.log("[Discover feed] raw profiles count (RPC, coords requis):", profilesFromRpc.length);
       if (import.meta.env.DEV) {
         console.info("[Discover diagnostics] candidate_counts", {
@@ -2902,17 +3448,20 @@ export default function Discover() {
       const candidatesAfterQueryBeforeClientFilters = raw.length;
 
       const tDist = perf.markStart();
+      const useClientDiscoverDistances =
+        DISCOVER_BETA_SIMPLE_PIPELINE ||
+        (meProfile.travel_location_enabled === true && destinationEntitled);
       const distById =
         raw.length > 0
-          ? DISCOVER_BETA_SIMPLE_PIPELINE
-            ? buildClientDiscoverDistanceById(meProfile, raw)
+          ? useClientDiscoverDistances
+            ? buildClientDiscoverDistanceById(searchViewer, raw)
             : await fetchProfileDistancesOptional(raw.map((p) => p.id))
           : new Map<string, number | null>();
       perf.record(
         "geolocation",
         tDist,
-        DISCOVER_BETA_SIMPLE_PIPELINE
-          ? "client_haversine_from_profile_coords"
+        useClientDiscoverDistances
+          ? "client_haversine_from_effective_search_center"
           : "fetchProfileDistancesOptional",
       );
 
@@ -3189,8 +3738,8 @@ export default function Discover() {
         viewer: {
           id: currentUserId,
           city: meProfile.city ?? null,
-          latitude: meProfile.latitude ?? null,
-          longitude: meProfile.longitude ?? null,
+          latitude: searchViewer.latitude ?? null,
+          longitude: searchViewer.longitude ?? null,
           portrait_url: meProfile.portrait_url ?? null,
           main_photo_url: meProfile.main_photo_url ?? null,
           profile_sports: meProfile.profile_sports ?? [],
@@ -3210,7 +3759,7 @@ export default function Discover() {
           intent: meProfile.intent ?? null,
           sport_practice_type: meProfile.sport_practice_type ?? null,
           sport_time: meProfile.sport_time ?? null,
-          discovery_radius_km: meProfile.discovery_radius_km ?? null,
+          discovery_radius_km: searchViewer.discovery_radius_km ?? null,
           sport_match_preference: meProfile.sport_match_preference ?? null,
         },
         likedIds,
@@ -3378,7 +3927,8 @@ export default function Discover() {
         viewer_sport_match_preference_raw: viewerPrefTrace.raw_db,
         viewer_sport_match_preference_normalized: viewerPrefTrace.normalized,
         final_scoring_value: viewerPrefTrace.normalized,
-        viewer_discover_radius_km: meProfile.discovery_radius_km ?? null,
+        viewer_discover_radius_km: searchViewer.discovery_radius_km ?? null,
+        travel_search_active: meProfile.travel_location_enabled === true,
       });
       console.log("[Discover feed] final profiles count:", resultCount);
       discoverLogStageCount("final rendered count", resultCount);
@@ -3422,107 +3972,87 @@ export default function Discover() {
           });
         }
       }
-      const emptyViewState = createEmptyProfileViewOrderingState();
-      type ViewsRace =
-        | { ready: true; state: ReturnType<typeof createEmptyProfileViewOrderingState> }
-        | { ready: false };
-      const viewsRace = await Promise.race([
-        profileViewsOrderingPromise.then((state) => ({ ready: true as const, state })),
-        new Promise<ViewsRace>((resolve) => {
-          window.setTimeout(() => resolve({ ready: false }), 400);
-        }),
-      ]);
-      let profileViewState = emptyViewState;
-      if (viewsRace.ready) {
-        profileViewState = viewsRace.state;
-        perf.record("profile_views", tProfileViewsStart, "ready_before_paint");
-      } else {
-        perf.record("profile_views", tProfileViewsStart, "deferred_after_400ms_race");
-        void profileViewsOrderingPromise.then((state) => {
-          if (loadGeneration !== discoverLoadGenerationRef.current) return;
-          profileViewOrderingRef.current = state;
-          setProfileViewOrderTick((n) => n + 1);
-          patchDiscoverStackProfiles((prev) =>
-            orderDiscoverProfilesByProfileViews(
-              takeDiscoverProfilesWithValidGps(prev),
-              state,
-            ),
-          );
-        });
-      }
-      profileViewOrderingRef.current = profileViewState;
-      setProfileViewOrderTick((n) => n + 1);
+      if (isStaleLoad()) return;
+      const profileViewState = await profileViewsOrderingPromise;
+      if (isStaleLoad()) return;
+      perf.record("profile_views", tProfileViewsStart, "awaited_before_commit");
       let commitProfiles = orderDiscoverProfilesByProfileViews(
         takeDiscoverProfilesWithValidGps(slice),
         profileViewState,
       );
       if (DISCOVER_BETA_SIMPLE_PIPELINE && exclusionsPromise && commitProfiles.length > 0) {
         const tExclWait = perf.markStart();
-        type ExclTuple = [Set<string>, Set<string>, BlockExclusionDetail];
-        type ExclRace = { ready: true; data: ExclTuple } | { ready: false };
-        const exclRace = await Promise.race([
-          exclusionsPromise.then(
-            ([likedDeferred, matchedDeferred, blockDeferred]) =>
-              ({
-                ready: true as const,
-                data: [likedDeferred, matchedDeferred, blockDeferred] as ExclTuple,
-              }),
-          ),
-          new Promise<ExclRace>((resolve) => {
-            window.setTimeout(() => resolve({ ready: false }), 300);
-          }),
-        ]);
+        const [likedDeferred, matchedDeferred, blockDeferred] = await exclusionsPromise;
+        if (isStaleLoad()) return;
         console.info("[Discover perf]", {
           step: "exclusions_wait_before_paint",
           ms: Math.round((perf.markStart() - tExclWait) * 10) / 10,
-          deferred: !exclRace.ready,
-          note: exclRace.ready
-            ? "likes/matches/blocks already timed individually"
-            : "filter applied after first paint (300ms race)",
+          deferred: false,
+          note: "likes/matches/blocks applied before commit",
           loadGeneration,
         });
-        if (exclRace.ready) {
-          const [likedDeferred, matchedDeferred, blockDeferred] = exclRace.data;
-          commitProfiles = takeDiscoverProfilesWithValidGps(
-            commitProfiles.filter(
-              (p) =>
-                !likedDeferred.has(p.id) &&
-                !matchedDeferred.has(p.id) &&
-                !blockDeferred.excluded.has(p.id),
-            ),
-          );
-        } else {
-          void exclusionsPromise.then(([likedDeferred, matchedDeferred, blockDeferred]) => {
-            if (loadGeneration !== discoverLoadGenerationRef.current) return;
-            patchDiscoverStackProfiles((prev) =>
-              takeDiscoverProfilesWithValidGps(
-                prev.filter(
-                  (p) =>
-                    !likedDeferred.has(p.id) &&
-                    !matchedDeferred.has(p.id) &&
-                    !blockDeferred.excluded.has(p.id),
-                ),
-              ),
-            );
-          });
-        }
+        commitProfiles = takeDiscoverProfilesWithValidGps(
+          commitProfiles.filter(
+            (p) =>
+              !likedDeferred.has(p.id) &&
+              !matchedDeferred.has(p.id) &&
+              !blockDeferred.excluded.has(p.id),
+          ),
+        );
       }
+      if (isStaleLoad()) return;
+      commitProfiles = commitProfiles.filter(
+        (p) => !passedProfileIdsRef.current.has(p.id) && !actedProfileIdsRef.current.has(p.id),
+      );
       const shouldReapplyRotation = reapplyRotationOnNextCommitRef.current;
       reapplyRotationOnNextCommitRef.current = false;
-      commitProfiles = applyMoveProfileRotationForFeedCommit(currentUserId, commitProfiles, {
-        reapplyPendingReload: shouldReapplyRotation,
+      const visibleHeadId = [
+        topProfileIdRef.current,
+        pinnedVisibleProfileIdRef.current,
+        stableProfilesPersistRef.current.find(
+          (p) => !passedProfileIdsRef.current.has(p.id) && !actedProfileIdsRef.current.has(p.id),
+        )?.id ?? null,
+      ].find(
+        (id): id is string =>
+          typeof id === "string" &&
+          id.length > 0 &&
+          !passedProfileIdsRef.current.has(id) &&
+          !actedProfileIdsRef.current.has(id),
+      ) ?? null;
+      commitProfiles = stabilizeDiscoverCommitOrder({
+        profiles: commitProfiles,
+        preserveVisibleHead: preserveVisibleFeed,
+        visibleHeadId,
+        rotate: (list) =>
+          applyMoveProfileRotationForFeedCommit(currentUserId, list, {
+            reapplyPendingReload: shouldReapplyRotation,
+          }),
       });
       const tPhoto = perf.markStart();
       prefetchMoveProfilePhotos(commitProfiles, { start: 0, count: 10 });
       perf.record("photo_prefetch", tPhoto, "kickoff_only_non_blocking");
+      if (isStaleLoad()) return;
+      feedAgeFingerprintRef.current = discoverAgeFingerprint(
+        meProfile.preferred_age_min,
+        meProfile.preferred_age_max,
+      );
+      profileViewOrderingRef.current = profileViewState;
+      setProfileViewOrderTick((n) => n + 1);
       setStableProfiles(commitProfiles);
       setProfiles(commitProfiles);
-      console.log("MOVE_FEED_READY", { count: commitProfiles.length });
-      swipeHistoryRef.current = [];
-      setSwipeHistory([]);
-      if (loadGeneration !== discoverLoadGenerationRef.current) {
-        console.warn("[Discover] ignoring stale loadProfiles success", { loadGeneration });
-        return;
+      moveDebug("profiles_after_filters", {
+        count: commitProfiles.length,
+        names: commitProfiles.map((p) => p.first_name ?? null).filter(Boolean),
+        ids: commitProfiles.map((p) => p.id),
+      });
+      console.log("MOVE_FEED_READY", {
+        count: commitProfiles.length,
+        headId: commitProfiles[0]?.id ?? null,
+        preservedHead: preserveVisibleFeed ? visibleHeadId : null,
+      });
+      if (!preserveVisibleFeed) {
+        swipeHistoryRef.current = [];
+        setSwipeHistory([]);
       }
       discoverAutoRetryCountRef.current = 0;
       setLoading(false);
@@ -3531,12 +4061,20 @@ export default function Discover() {
       perf.scheduleReactRenderMeasure();
       perf.finishCriticalPath({ resultCount: commitProfiles.length });
     } catch (e) {
+      moveDebug("error", {
+        stage: "loadProfiles_catch",
+        message: e instanceof Error ? e.message : String(e),
+        stack: e instanceof Error ? e.stack?.split("\n").slice(0, 4).join(" | ") : null,
+      });
       console.warn("[Discover] loadProfiles erreur inattendue:", e);
       console.log("MOVE_FEED_ERROR", {
         message: e instanceof Error ? e.message : String(e),
       });
-      if (loadGeneration !== discoverLoadGenerationRef.current) {
-        console.warn("[Discover] ignoring stale loadProfiles error", { loadGeneration });
+      if (isStaleLoad()) return;
+      if (preserveVisibleFeed) {
+        setLoading(false);
+        perf.scheduleReactRenderMeasure();
+        perf.finishCriticalPath({ error: true, preserved: true });
         return;
       }
       setViewerGeoBlocked(false);
@@ -3548,18 +4086,26 @@ export default function Discover() {
       perf.scheduleReactRenderMeasure();
       perf.finishCriticalPath({ error: true });
     } finally {
-      if (loadGeneration === discoverLoadGenerationRef.current) {
+      if (shouldApplyDiscoverLoadResult(loadGeneration, discoverLoadGenerationRef.current)) {
+        const pendingAge = pendingAgeFingerprintRef.current;
+        if (pendingAge != null) {
+          pendingAgeFingerprintRef.current = null;
+          if (pendingAge !== feedAgeFingerprintRef.current) {
+            loadProfilesPendingReloadRef.current = true;
+          }
+        }
         loadProfilesInFlightRef.current = false;
         if (loadProfilesPendingReloadRef.current) {
           loadProfilesPendingReloadRef.current = false;
           reapplyRotationOnNextCommitRef.current = true;
-          void loadProfiles({ force: true }).catch((e) => {
+          void loadProfilesLatestRef.current({ force: true }).catch((e) => {
             console.warn("[Discover diagnostics] loadProfiles pending reload rejected", e);
           });
         }
       }
     }
   }
+  loadProfilesLatestRef.current = loadProfiles;
 
   async function handlePass(profileId: string, decisionTimeMs = 0) {
     setDiscoverMenuProfileId(null);
@@ -3595,6 +4141,9 @@ export default function Discover() {
     });
 
     passedProfileIdsRef.current.add(profileId);
+    if (topCard?.id === profileId) {
+      pinnedVisibleProfileIdRef.current = profilesCardStack[1]?.id ?? null;
+    }
     setPassedFilterTick((n) => n + 1);
 
     patchDiscoverStackProfiles((prev) => prev.filter((profileRow) => profileRow.id !== profileId));
@@ -3652,10 +4201,7 @@ export default function Discover() {
     if (blockInFlightRef.current.has(blockedUserId)) return;
     blockInFlightRef.current.add(blockedUserId);
     setBlockActionError(null);
-    const { error } = await supabase.from("blocks").insert({
-      blocker_id: blockerId,
-      blocked_id: blockedUserId,
-    });
+    const { error } = await insertBlock(blockerId, blockedUserId);
     blockInFlightRef.current.delete(blockedUserId);
     if (error) {
       const dup = (error as { code?: string }).code === "23505";
@@ -3665,6 +4211,8 @@ export default function Discover() {
         return;
       }
     }
+    actedProfileIdsRef.current.add(blockedUserId);
+    pinnedVisibleProfileIdRef.current = null;
     patchDiscoverStackProfiles((prev) => prev.filter((p) => p.id !== blockedUserId));
     setPreviewProfile((prev) => (prev?.id === blockedUserId ? null : prev));
   }
@@ -3734,12 +4282,6 @@ export default function Discover() {
     likeInFlightRef.current.add(profile.id);
 
     explicitSwipeProfileIdRef.current = profile.id;
-    profileViewOrderingRef.current = applyLocalProfileViewActionTaken(
-      profileViewOrderingRef.current,
-      profile.id,
-    );
-    setProfileViewOrderTick((n) => n + 1);
-    void markProfileViewActionTaken(currentUserId, profile.id);
 
     try {
       const blocked = await isBlockedWith(profile.id);
@@ -3819,6 +4361,14 @@ export default function Discover() {
     });
 
     const removeFromFeed = () => {
+      profileViewOrderingRef.current = applyLocalProfileViewActionTaken(
+        profileViewOrderingRef.current,
+        profile.id,
+      );
+      setProfileViewOrderTick((n) => n + 1);
+      void markProfileViewActionTaken(currentUserId, profile.id);
+      actedProfileIdsRef.current.add(profile.id);
+      pinnedVisibleProfileIdRef.current = null;
       patchDiscoverStackProfiles((prev) => prev.filter((p) => p.id !== profile.id));
     };
 
@@ -3889,6 +4439,7 @@ export default function Discover() {
     const hasSploveUndoCredit = Boolean(currentUserId) && hasDiscoverUndoCredit(currentUserId);
     const hasLocalCredit = localUndoCredits > 0 || hasSploveUndoCredit;
     const hasUndoRight =
+    hasServerUndoRight ||  
       hasLocalCredit ||
       profileUndoFlags.hasUndoFeature ||
       profileUndoFlags.profileUndoCredits > 0 ||
@@ -3914,6 +4465,24 @@ export default function Discover() {
   /** Retour (rewind) : pile locale d’abord ; seulement avec droit produit explicite. */
   async function handleUndoTap() {
     if (!currentUserId) return;
+    const showPendingPurchase = () => {
+      const phase = getAppleUndoPurchasePhase(currentUserId);
+      if (phase === "confirmed") {
+        setRewindToast("Ton crédit Retour est en cours d’ajout.");
+        return true;
+      }
+      if (phase === "starting") {
+        setRewindToast("Ton achat Retour est en cours.");
+        return true;
+      }
+      return false;
+    };
+
+    if (getAppleUndoPurchasePhase(currentUserId) === "starting") {
+      showPendingPurchase();
+      return;
+    }
+
     const undoAccess = getUndoAccessState();
     const sploveCredits = getDiscoverUndoCreditCount(currentUserId);
     console.log("UNDO_CLICK", {
@@ -3926,6 +4495,31 @@ export default function Discover() {
       serverCanUndo: serverRewindAvailable,
     });
     if (!undoAccess.allowed) {
+      if (showPendingPurchase()) return;
+
+      let latestStatus: Awaited<ReturnType<typeof getDiscoverRewindStatus>>;
+      try {
+        latestStatus = await getDiscoverRewindStatus();
+      } catch {
+        latestStatus = null;
+      }
+
+      if (showPendingPurchase()) return;
+      if (!latestStatus) {
+        setRewindToast("Impossible de vérifier ton crédit Retour. Réessaie dans un instant.");
+        return;
+      }
+
+      setRewindStatus(latestStatus);
+      if (latestStatus.has_undo_feature || (latestStatus.undo_credits ?? 0) > 0) {
+        if (latestStatus.can_rewind && undoStackRef.current.length > 0) {
+          handleRewind({ consumeLocalCredit: undoAccess.hasLocalCredit });
+        } else {
+          setRewindToast("Ton accès Retour est disponible. Aucun profil à restaurer pour le moment.");
+        }
+        return;
+      }
+
       console.log("UNDO_BLOCKED_NO_RIGHT", {
         stackSize: undoAccess.stackSize,
         hasPlus,
@@ -3972,6 +4566,10 @@ export default function Discover() {
 
     if (undoStackRef.current.length > 0) {
       const restored = undoStackRef.current.shift()!;
+      const previousTopId = profilesCardStack[0]?.id ?? null;
+      const restoresADifferentProfile = previousTopId !== restored.id;
+      pinnedVisibleProfileIdRef.current = null;
+      actedProfileIdsRef.current.delete(restored.id);
       setUndoStackTick((n) => n + 1);
       passedProfileIdsRef.current.delete(restored.id);
       setPassedFilterTick((n) => n + 1);
@@ -3983,9 +4581,11 @@ export default function Discover() {
       setPreviewProfile(null);
       setDiscoverMenuProfileId(null);
       patchDiscoverStackProfiles((prev) => [restored, ...prev.filter((p) => p.id !== restored.id)]);
-      setRewindRestoredId(restored.id);
-      setRewindRestoredFrom("left");
-      setRewindToast("Profil restaure");
+      if (restoresADifferentProfile) {
+        setRewindRestoredId(restored.id);
+        setRewindRestoredFrom("left");
+        setRewindToast("Profil restaure");
+      }
 
       const swipeLast = swipeHistoryRef.current.at(-1);
       if (swipeLast?.profile.id === restored.id) {
@@ -4079,29 +4679,23 @@ export default function Discover() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
+    <div
+      data-move-layout-root
+      className={`flex min-h-0 flex-1 flex-col bg-app-bg font-sans${
+        canRenderFeedCards ? " overflow-hidden" : ""
+      }`}
+    >
       <main
-        className={`mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col px-2 pt-1 sm:px-3 ${
+        className={`splove-move-column mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col px-2 pt-0 sm:px-3 ${
           currentUserId && !errorMessage && !loading && !viewerGeoBlocked
-            ? usesNativeIosBottomNav
-              ? "pb-6"
-              : "pb-4"
+            ? "pb-0"
             : "pb-10"
         }`}
       >
-        <section className="mb-2 shrink-0 px-0.5">
-          <div className="flex items-start justify-center gap-2 text-center sm:gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-[1.2rem] font-semibold leading-tight tracking-tight text-app-text sm:text-[1.35rem]">
-                {t("discover.heroTitle")}
-              </p>
-              <p className="mx-auto mt-1 max-w-[22rem] text-[13px] leading-snug text-app-muted sm:text-[14px]">
-                {t("discover.heroSubtitle")}
-              </p>
-            </div>
-          </div>
-          <details className="group mx-auto mt-2 max-w-[24rem] text-left [&_summary::-webkit-details-marker]:hidden">
-            <summary className="cursor-pointer list-none rounded-2xl border border-app-border/90 bg-app-card/80 px-3 py-2.5 text-center text-[12px] font-semibold text-app-muted shadow-sm ring-1 ring-white/[0.04] transition hover:border-app-border hover:bg-app-border/30">
+        <section className="mb-0.5 shrink-0 px-0.5">
+          {currentUserId ? <MoveFirstVisitBanner userId={currentUserId} /> : null}
+          <details className="group mx-auto max-w-[24rem] text-left [&_summary::-webkit-details-marker]:hidden">
+            <summary className="cursor-pointer list-none rounded-2xl border border-app-border/90 bg-app-card/80 px-3 py-1 text-center text-[12px] font-semibold text-app-muted shadow-sm ring-1 ring-white/[0.04] transition hover:border-app-border hover:bg-app-border/30">
               <span className="inline-flex items-center justify-center gap-1.5">
                 {t("discover.hero_details_toggle")}
                 <span className="text-app-muted/80 transition group-open:rotate-180" aria-hidden>
@@ -4138,6 +4732,13 @@ export default function Discover() {
                     {t("discover.meetModeProfileCta")}
                   </Link>
                 </div>
+              ) : null}
+              {currentUserId ? (
+                <DiscoverDestinationSection
+                  dest={travelDest}
+                  sheetOpen={destinationSheetOpen}
+                  onOpen={() => setDestinationSheetOpen(true)}
+                />
               ) : null}
               {currentUserId ? (
                 <DiscoverLocalImpactCard
@@ -4314,6 +4915,13 @@ export default function Discover() {
               </div>
             ) : null}
 
+            {coupFrancToast ? (
+              <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[92] flex justify-center px-4">
+                <div className="rounded-xl border border-app-border bg-app-card px-4 py-2 text-sm font-semibold text-app-text shadow-lg">
+                  {coupFrancToast}
+                </div>
+              </div>
+            ) : null}
             {secondChanceToast ? (
               <p className="mb-2 shrink-0 rounded-xl border border-emerald-500/25 bg-emerald-950/30 px-3 py-2 text-sm text-emerald-100/95">
                 {secondChanceToast}
@@ -4341,14 +4949,21 @@ export default function Discover() {
             {feedReady && !errorMessage && (profilesCardStack.length === 0 || viewerGeoBlocked) ? (
               <div className="flex min-h-[min(50dvh,420px)] flex-1 items-center">
                 <EmptyDiscoverState
-                  variant={viewerGeoBlocked ? "viewer_geo" : "default"}
+                  variant={
+                    viewerGeoBlocked
+                      ? "viewer_geo"
+                      : travelDest.searchActive
+                        ? "destination"
+                        : "default"
+                  }
+                  destinationCity={travelDest.searchActive ? formatCityDisplay(travelDest.state.city) : ""}
                   onRefresh={() => void loadProfiles({ force: true })}
                 />
               </div>
             ) : null}
 
             {canRenderFeedCards ? (
-              <div className="relative mt-1 flex min-h-0 max-h-[calc(100dvh-11rem)] flex-1 flex-col">
+              <div className="relative mt-0 flex min-h-0 max-h-full flex-1 flex-col">
                 {profilesCardStack[2] ? (
                   <DiscoverStackSilhouette key={profilesCardStack[2].id} profile={profilesCardStack[2]} layer="back" />
                 ) : null}
@@ -4385,6 +5000,10 @@ export default function Discover() {
                       onBlock={handleBlock}
                       restoredProfileId={restoredProfileId}
                       playAccess={playAccess}
+                      coupFrancEnabled={coupFrancEnabled}
+                      coupFrancMenuState={resolveCoupFrancMenuState(profilesCardStack[0].id)}
+                      coupFrancTapDebug={buildCoupFrancTapDebug(profilesCardStack[0].id)}
+                      onCoupFrancAction={() => void handleCoupFrancAction(profilesCardStack[0])}
                       immersive
                     />
                   </div>
@@ -4431,6 +5050,7 @@ export default function Discover() {
                           targetId: row.target_id,
                           meProfile: me,
                           mySportMatchKeys,
+                          destinationEntitled: travelDest.access.entitled,
                         });
                         if (enriched) {
                           setDiscoverMenuProfileId(null);
@@ -4481,6 +5101,9 @@ export default function Discover() {
           }}
           onClose={closePreviewModal}
           t={t}
+          coupFrancMenuState={resolveCoupFrancMenuState(previewProfile.id)}
+          coupFrancTapDebug={buildCoupFrancTapDebug(previewProfile.id)}
+          onCoupFrancAction={() => void handleCoupFrancAction(previewProfile)}
         />
       ) : null}
 
@@ -4502,6 +5125,21 @@ export default function Discover() {
         />
       )}
 
+      {currentUserId ? (
+        <DiscoverDestinationSheet
+          open={destinationSheetOpen}
+          dest={travelDest}
+          onClose={() => setDestinationSheetOpen(false)}
+          onChanged={() => {
+            void travelDest.refresh();
+            void refetchProfile();
+            discoverAutoRetryCountRef.current = 0;
+            setLoadWatchdogEpoch((n) => n + 1);
+            void loadProfiles({ force: true });
+          }}
+        />
+      ) : null}
+
       <ReferralModal
         open={referralModalOpen}
         onClose={() => setReferralModalOpen(false)}
@@ -4515,6 +5153,67 @@ export default function Discover() {
         onClose={() => dismissMatchIntro(true)}
         onPrimary={handleMatchIntroPrimary}
         onSecondary={() => dismissMatchIntro(true)}
+      />
+
+      <CoupFrancComposerModal
+        open={coupFrancComposerOpen && coupFrancTarget != null}
+        remainingCredits={coupFrancRemainingCredits}
+        recipientFirstName={coupFrancTarget?.first_name?.trim() || null}
+        recipientPhotoUrl={coupFrancPhoto.imgSrc}
+        title={t("coup_franc.modal_title")}
+        description={t("coup_franc.modal_description")}
+        placeholder={t("coup_franc.placeholder")}
+        submitLabel={t("coup_franc.submit")}
+        cancelLabel={t("coup_franc.cancel")}
+        errEmpty={t("coup_franc.err_empty")}
+        errTooLong={t("coup_franc.err_too_long")}
+        errUrl={t("coup_franc.err_url")}
+        errGeneric={t("coup_franc.err_generic")}
+        charCounterLabel={t("coup_franc.char_counter")}
+        onClose={() => setCoupFrancComposerOpen(false)}
+        onSubmit={async (message) => {
+          if (!coupFrancTarget || coupFrancSendLockRef.current) return;
+          logCoupFranc("sending message", { targetUserId: coupFrancTarget.id });
+          coupFrancSendLockRef.current = true;
+          try {
+            const res = await sendCoupFranc(coupFrancTarget.id, message);
+            if (!res.ok) {
+              logCoupFrancError(String(res.error ?? "send_failed"));
+              throw new Error(mapCoupFrancSendErr(String(res.error ?? "")));
+            }
+            logCoupFranc("send success", {
+              requestId: res.requestId,
+              remainingCredits: res.remainingCredits,
+            });
+            setCoupFrancComposerOpen(false);
+            setCoupFrancRemainingCredits(res.remainingCredits);
+            setCoupFrancAccessMap((prev) => {
+              const next = new Map(prev);
+              next.set(coupFrancTarget.id, {
+                canSend: false,
+                remainingCredits: res.remainingCredits,
+                reason: "already_sent",
+                requestId: res.requestId,
+              });
+              return next;
+            });
+            setCoupFrancTarget(null);
+            setCoupFrancToast(t("coup_franc.sent_toast"));
+            void refetchProfile();
+          } finally {
+            coupFrancSendLockRef.current = false;
+          }
+        }}
+      />
+
+      <CoupFrancNoCreditsModal
+        open={coupFrancNoCreditsOpen}
+        title={t("coup_franc.no_credits_title")}
+        description={t("coup_franc.no_credits_description")}
+        ctaLabel={t("coup_franc.discover_offers")}
+        closeLabel={t("coup_franc.cancel")}
+        onClose={() => setCoupFrancNoCreditsOpen(false)}
+        onDiscoverOffers={() => navigateToCoupFrancOffers(navigate)}
       />
 
       <SecondChanceMessageModal

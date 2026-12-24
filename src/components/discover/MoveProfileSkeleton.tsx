@@ -7,15 +7,15 @@ export function MoveProfileSkeleton({ immersive = false }: { immersive?: boolean
     <article
       className={`flex flex-col overflow-hidden rounded-[26px] bg-app-card ring-1 ring-white/[0.06] ${
         immersive
-          ? "min-h-[min(76dvh,calc(100dvh-10rem))] max-h-[calc(100dvh-5.5rem)] w-full flex-1 shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
+          ? "min-h-[min(76dvh,calc(100dvh-9rem))] max-h-[calc(100dvh-5rem)] w-full flex-1 shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
           : "mb-8 max-h-[min(92vh,840px)] min-h-[min(560px,88svh)] shadow-lg ring-app-border/90"
       }`}
       aria-hidden
       aria-busy="true"
     >
       <div
-        className={`relative w-full flex-1 basis-0 overflow-hidden bg-zinc-950 ${
-          immersive ? "min-h-[min(68dvh,600px)]" : "min-h-[min(58vh,420px)] sm:min-h-[min(52vh,480px)]"
+        className={`relative w-full shrink-0 overflow-hidden bg-zinc-950 ${
+          immersive ? "min-h-[200px] flex-[0_0_63%]" : "min-h-[min(58vh,420px)] flex-1 basis-0 sm:min-h-[min(52vh,480px)]"
         }`}
       >
         <div className="absolute inset-0 bg-gradient-to-br from-zinc-800/95 via-zinc-700/45 to-zinc-900/95 splove-skeleton-breathe" />

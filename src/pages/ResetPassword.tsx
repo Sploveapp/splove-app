@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { GlobalHeader } from "../components/GlobalHeader";
+import { IconEye, IconEyeOff } from "../components/ui/Icon";
 import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import {
   getPasswordRecoveryError,
@@ -12,9 +13,56 @@ import {
 const VERIFY_POLL_INTERVAL_MS = 500;
 const VERIFY_POLL_MAX_ATTEMPTS = 30;
 
+const passwordFieldWrapStyle: React.CSSProperties = {
+  position: "relative",
+  width: "100%",
+  minWidth: 0,
+  display: "grid",
+  gridTemplateColumns: "1fr",
+  alignItems: "center",
+  overflow: "visible",
+};
+
+const passwordInputStyle: React.CSSProperties = {
+  gridColumn: 1,
+  gridRow: 1,
+  width: "100%",
+  minWidth: 0,
+  boxSizing: "border-box",
+  padding: "14px 44px 14px 16px",
+  borderRadius: "12px",
+  border: "1px solid #2A2A2E",
+  fontSize: "16px",
+  outline: "none",
+  position: "relative",
+  zIndex: 0,
+};
+
+const passwordToggleStyle: React.CSSProperties = {
+  gridColumn: 1,
+  gridRow: 1,
+  justifySelf: "end",
+  alignSelf: "center",
+  marginRight: 4,
+  zIndex: 2,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 36,
+  height: 36,
+  flexShrink: 0,
+  background: "transparent",
+  border: "none",
+  padding: 0,
+  WebkitTapHighlightColor: "transparent",
+  color: "#475569",
+};
+
 export default function ResetPassword() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [sessionReady, setSessionReady] = useState<boolean | null>(null);
   const [verifyingLink, setVerifyingLink] = useState(true);
@@ -309,45 +357,75 @@ export default function ResetPassword() {
                   <span style={{ fontSize: "14px", fontWeight: 600, color: "#0f172a" }}>
                     Nouveau mot de passe
                   </span>
-                  <input
-                    type="password"
-                    placeholder="Nouveau mot de passe"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    disabled={verifyingLink || sessionReady !== true}
-                    style={{
-                      padding: "14px 16px",
-                      borderRadius: "12px",
-                      border: "1px solid #2A2A2E",
-                      fontSize: "16px",
-                      outline: "none",
-                    }}
-                  />
+                  <div style={passwordFieldWrapStyle}>
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Nouveau mot de passe"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      disabled={verifyingLink || sessionReady !== true}
+                      style={passwordInputStyle}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      disabled={verifyingLink || sessionReady !== true}
+                      aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                      style={{
+                        ...passwordToggleStyle,
+                        cursor: verifyingLink || sessionReady !== true ? "not-allowed" : "pointer",
+                        opacity: verifyingLink || sessionReady !== true ? 0.45 : 1,
+                      }}
+                    >
+                      {showPassword ? (
+                        <IconEyeOff size={20} color="#475569" />
+                      ) : (
+                        <IconEye size={20} color="#475569" />
+                      )}
+                    </button>
+                  </div>
                 </label>
                 <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   <span style={{ fontSize: "14px", fontWeight: 600, color: "#0f172a" }}>
                     Confirmer le nouveau mot de passe
                   </span>
-                  <input
-                    type="password"
-                    placeholder="Confirmer le nouveau mot de passe"
-                    value={confirm}
-                    onChange={(e) => setConfirm(e.target.value)}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    disabled={verifyingLink || sessionReady !== true}
-                    style={{
-                      padding: "14px 16px",
-                      borderRadius: "12px",
-                      border: "1px solid #2A2A2E",
-                      fontSize: "16px",
-                      outline: "none",
-                    }}
-                  />
+                  <div style={passwordFieldWrapStyle}>
+                    <input
+                      type={showConfirm ? "text" : "password"}
+                      placeholder="Confirmer le nouveau mot de passe"
+                      value={confirm}
+                      onChange={(e) => setConfirm(e.target.value)}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      disabled={verifyingLink || sessionReady !== true}
+                      style={passwordInputStyle}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirm((prev) => !prev)}
+                      disabled={verifyingLink || sessionReady !== true}
+                      aria-label={
+                        showConfirm
+                          ? "Masquer la confirmation du mot de passe"
+                          : "Afficher la confirmation du mot de passe"
+                      }
+                      style={{
+                        ...passwordToggleStyle,
+                        cursor: verifyingLink || sessionReady !== true ? "not-allowed" : "pointer",
+                        opacity: verifyingLink || sessionReady !== true ? 0.45 : 1,
+                      }}
+                    >
+                      {showConfirm ? (
+                        <IconEyeOff size={20} color="#475569" />
+                      ) : (
+                        <IconEye size={20} color="#475569" />
+                      )}
+                    </button>
+                  </div>
                 </label>
                 {message && (
                   <p

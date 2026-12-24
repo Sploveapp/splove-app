@@ -1,8 +1,12 @@
+import { isChatConversationRoute } from "./chatConversationRoute";
+
 /**
  * Onglet actif de la bottom nav — dérivé uniquement de `location.pathname`.
  * Aucun state / localStorage / sessionStorage.
  */
 export type BottomNavActiveTab = "move" | "likes" | "messages" | "profile" | null;
+
+export { isChatConversationRoute, MESSAGES_LIST_ROUTE } from "./chatConversationRoute";
 
 function normalizePathname(pathname: string): string {
   const raw = (pathname || "/").split("?")[0]!.split("#")[0] || "/";
@@ -34,13 +38,13 @@ export function matchActiveMessages(pathname: string): boolean {
   return path === "/messages" || path.startsWith("/messages/") || path.startsWith("/chat/");
 }
 
-/** Routes où la barre native iOS flottante reste visible. */
+/** Routes où la barre native iOS flottante reste visible (pas en conversation ouverte). */
 export function isNativeBottomNavVisibleRoute(pathname: string): boolean {
+  if (isChatConversationRoute(pathname)) return false;
   const path = normalizePathname(pathname);
   if (path === "/move" || path === "/likes-you" || path === "/messages" || path === "/profile") {
     return true;
   }
-  if (path.startsWith("/chat/")) return true;
   return false;
 }
 

@@ -32,7 +32,7 @@ export function buildInternalNormalizedScores(
     nudity_score: levelToUnit(labels.explicitNudity),
     violence_score: levelToUnit(labels.violence),
     weapon_score: levelToUnit(labels.weapon),
-    spoof_score: labels.spoofOrManipSuspicious ? 0.72 : 0,
+    spoof_score: labels.aiGeneratedSuspicious || labels.filterSuspicious || labels.spoofOrManipSuspicious ? 0.72 : 0,
     multiple_faces: fc > 1,
     face_visible: faceVisible,
     irrelevant_image: !!labels.textHeavyOrNonProfile,

@@ -87,7 +87,7 @@ export function SecondChanceMessageModal({
         <p className="mt-2 text-center text-[11px] text-app-muted/90">{hintNoLinks}</p>
         <p className="mt-1 text-center text-[11px] text-app-muted/80">{creditHint}</p>
         <textarea
-          className="mt-4 w-full min-h-[120px] resize-y rounded-xl border border-app-border bg-app-bg px-3 py-2.5 text-[15px] text-app-text placeholder:text-app-muted/70 focus:outline-none focus:ring-2 focus:ring-app-accent/40"
+          className="mt-4 w-full min-h-[120px] resize-y rounded-xl border border-app-border bg-app-bg px-3 py-2.5 text-base text-app-text placeholder:text-app-muted/70 focus:outline-none focus:ring-2 focus:ring-app-accent/40"
           value={value}
           onChange={(e) => {
             if (e.target.value.length <= SECOND_CHANCE_MAX_LEN) {

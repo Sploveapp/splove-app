@@ -10,6 +10,12 @@ import { collectSportMatchKeysFromProfile } from "../lib/sportMatchGroups";
 import { parseSportMatchPreference } from "../lib/sportMatchPreference";
 import type { LikeReceived, ProfileInLikesYou } from "../types/premium.types";
 import { fetchBlockedRelatedUserIds } from "./blocks.service";
+import {
+  applyVisiblePlayTypes,
+  fetchVisiblePlayBetween,
+  fetchVisiblePlayTypes,
+  isPlayTypeColumnHiddenError,
+} from "../lib/receivedPlayVisibility";
 
 /** Retour attendu de `create_like_and_get_result` (snake_case ou camelCase selon PostgREST). */
 export type CreateLikeRpcResult = {
@@ -180,29 +186,41 @@ async function fetchIncomingLikeRows(currentUserId: string): Promise<{
 }> {
   const modern = await supabase
     .from("likes")
-    .select("id, liker_id, liked_id, created_at, play_type")
+    .select("id, liker_id, liked_id, created_at")
     .eq("liked_id", currentUserId)
     .order("created_at", { ascending: false });
 
   if (!modern.error && modern.data) {
-    return { rows: modern.data as IncomingLikeRow[], error: null };
-  }
-
-  if (modern.error && isMissingPlayTypeColumn(modern.error)) {
-    const withoutPlay = await supabase
-      .from("likes")
-      .select("id, liker_id, liked_id, created_at")
-      .eq("liked_id", currentUserId)
-      .order("created_at", { ascending: false });
-    if (!withoutPlay.error && withoutPlay.data) {
-      return {
-        rows: (withoutPlay.data as Omit<IncomingLikeRow, "play_type">[]).map((r) => ({
-          ...r,
-          play_type: null,
-        })),
-        error: null,
-      };
+    const base = modern.data as Omit<IncomingLikeRow, "play_type">[];
+    const visible = await fetchVisiblePlayTypes(base.map((row) => row.id));
+    if (visible.status === "ok") {
+      return { rows: applyVisiblePlayTypes(base, visible.byId), error: null };
     }
+    if (visible.status === "missing") {
+      const typed = await supabase
+        .from("likes")
+        .select("id, play_type")
+        .eq("liked_id", currentUserId);
+      if (!typed.error && typed.data) {
+        const byId = new Map(
+          (typed.data as { id: string; play_type?: string | null }[]).map((row) => [
+            row.id,
+            row.play_type ?? null,
+          ]),
+        );
+        return {
+          rows: base.map((row) => ({ ...row, play_type: byId.get(row.id) ?? null })),
+          error: null,
+        };
+      }
+      if (typed.error && !isPlayTypeColumnHiddenError(typed.error) && !isMissingPlayTypeColumn(typed.error)) {
+        console.warn("[likes] play_type legacy", typed.error.message);
+      }
+    }
+    return {
+      rows: base.map((row) => ({ ...row, play_type: null })),
+      error: null,
+    };
   }
 
   const msg = modern.error?.message ?? "";
@@ -244,6 +262,12 @@ export async function fetchPlayTypeBetweenUsers(
   partnerId: string,
 ): Promise<{ playType: string; inbound: boolean } | null> {
   if (!viewerId.trim() || !partnerId.trim()) return null;
+
+  const shared = await fetchVisiblePlayBetween(partnerId);
+  if (shared.status === "ok") {
+    return { playType: shared.playType, inbound: shared.inbound };
+  }
+  if (shared.status === "empty" || shared.status === "error") return null;
 
   const pickPremium = (playType: unknown): string | null => {
     if (typeof playType !== "string" || !playType.trim()) return null;
@@ -370,45 +394,26 @@ export async function getLikesReceived(
   const relationByLikerId = new Map<string, { is_match: boolean; match_id: string | null; conversation_id: string | null }>();
 
   if (fromIds.length > 0) {
-    let matchRows: MatchRelationRow[] = [];
-    const relationWithConversationA = await supabase
+    const relationA = await supabase
       .from("matches")
-      .select("id, user_a, user_b, conversation_id")
+      .select("id, user_a, user_b")
       .eq("user_a", currentUserId)
       .in("user_b", fromIds);
-    const relationWithConversationB = await supabase
+    const relationB = await supabase
       .from("matches")
-      .select("id, user_a, user_b, conversation_id")
+      .select("id, user_a, user_b")
       .eq("user_b", currentUserId)
       .in("user_a", fromIds);
 
-    if (relationWithConversationA.error || relationWithConversationB.error) {
-      const relationFallbackA = await supabase
-        .from("matches")
-        .select("id, user_a, user_b")
-        .eq("user_a", currentUserId)
-        .in("user_b", fromIds);
-      const relationFallbackB = await supabase
-        .from("matches")
-        .select("id, user_a, user_b")
-        .eq("user_b", currentUserId)
-        .in("user_a", fromIds);
-      if (!relationFallbackA.error && !relationFallbackB.error) {
-        matchRows = [
-          ...((relationFallbackA.data ?? []) as MatchRelationRow[]),
-          ...((relationFallbackB.data ?? []) as MatchRelationRow[]),
-        ];
-      }
-    } else {
-      matchRows = [
-        ...((relationWithConversationA.data ?? []) as MatchRelationRow[]),
-        ...((relationWithConversationB.data ?? []) as MatchRelationRow[]),
-      ];
-    }
+    const matchRows: MatchRelationRow[] =
+      relationA.error || relationB.error
+        ? []
+        : [
+            ...((relationA.data ?? []) as MatchRelationRow[]),
+            ...((relationB.data ?? []) as MatchRelationRow[]),
+          ];
 
-    const matchIdsWithoutConversation = matchRows
-      .filter((m) => !m.conversation_id)
-      .map((m) => m.id);
+    const matchIdsWithoutConversation = matchRows.map((m) => m.id);
     const conversationIdByMatchId = new Map<string, string>();
     if (matchIdsWithoutConversation.length > 0) {
       const convRes = await supabase
@@ -429,7 +434,7 @@ export async function getLikesReceived(
       relationByLikerId.set(likerId, {
         is_match: true,
         match_id: m.id,
-        conversation_id: m.conversation_id ?? conversationIdByMatchId.get(m.id) ?? null,
+        conversation_id: conversationIdByMatchId.get(m.id) ?? null,
       });
     }
   }

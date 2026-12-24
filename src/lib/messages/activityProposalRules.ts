@@ -8,6 +8,10 @@ import {
   activityProposalRowToPayloadV1,
   isActivityProposalClosed,
 } from "./activityPayload";
+import {
+  isActivityProposalResponseWindowOpen,
+  isPreciseActivitySlot,
+} from "../activityProposalResponseWindow";
 import type { ActivityProposalRowLike } from "./messageTypes";
 
 function norm(s: string | null | undefined): string {
@@ -90,6 +94,8 @@ function baseRecipientAllowed(ctx: ProposalRulesContext): boolean {
   if (isProposalClosed(ctx.payload, ctx.proposal)) return false;
   if (isProposalOwnedByCurrentUser(ctx.payload, ctx.currentUserId)) return false;
   if (norm(getActivityProposalStatus(ctx.proposal, ctx.payload)) !== "pending") return false;
+  if (!isPreciseActivitySlot(ctx.proposal)) return false;
+  if (!isActivityProposalResponseWindowOpen(ctx.proposal.created_at)) return false;
   return true;
 }
 
@@ -112,6 +118,8 @@ export function canCancelProposal(ctx: ProposalRulesContext): boolean {
   if (isProposalClosed(ctx.payload, ctx.proposal)) return false;
   if (!isProposalOwnedByCurrentUser(ctx.payload, ctx.currentUserId)) return false;
   if (norm(getActivityProposalStatus(ctx.proposal, ctx.payload)) !== "pending") return false;
+  if (!isPreciseActivitySlot(ctx.proposal)) return false;
+  if (!isActivityProposalResponseWindowOpen(ctx.proposal.created_at)) return false;
   return true;
 }
 
@@ -153,6 +161,20 @@ export function getBlockedActionReason(
 
   if (isProposalOwnedByCurrentUser(ctx.payload, ctx.currentUserId)) {
     return "proposal_error_own_proposal";
+  }
+
+  if (
+    norm(getActivityProposalStatus(ctx.proposal, ctx.payload)) === "pending" &&
+    !isPreciseActivitySlot(ctx.proposal)
+  ) {
+    return "proposal_slot_not_precise";
+  }
+
+  if (
+    norm(getActivityProposalStatus(ctx.proposal, ctx.payload)) === "pending" &&
+    !isActivityProposalResponseWindowOpen(ctx.proposal.created_at)
+  ) {
+    return "proposal_response_window_closed";
   }
 
   return "proposal_error_action_forbidden";

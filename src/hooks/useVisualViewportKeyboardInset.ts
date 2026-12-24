@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /**
  * Espace occupé par le clavier iOS / mobile (visualViewport).
- * 0 quand le clavier est fermé — évite tout chevauchement avec la bottom nav.
+ * 0 quand le clavier est fermé — le composer remonte au-dessus du clavier à l’ouverture.
  */
 export function useVisualViewportKeyboardInset(): number {
   const [insetPx, setInsetPx] = useState(0);
@@ -19,9 +19,13 @@ export function useVisualViewportKeyboardInset(): number {
     sync();
     viewport.addEventListener("resize", sync);
     viewport.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", sync);
     return () => {
       viewport.removeEventListener("resize", sync);
       viewport.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", sync);
     };
   }, []);
 

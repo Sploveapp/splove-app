@@ -13,20 +13,55 @@ const PROFILE_PHOTO_FIELD_KEYS = [
   "fullbody_url",
   "main_photo_url",
   "avatar_url",
+  "photo_3_url",
+  "photo_4_url",
+  "photo_5_url",
 ] as const;
 
-/** Fusionne la ligne écran sans écraser des URLs photo déjà connues par des valeurs vides. */
+/** Champs d’acceptation juridique — ne jamais effacer lors d’un merge partiel (resume / refetch). */
+const PROFILE_LEGAL_ACCEPTANCE_FIELD_KEYS = [
+  "accepted_terms_at",
+  "accepted_privacy_at",
+  "accepted_terms_version",
+  "accepted_privacy_version",
+] as const;
+
+function isEmptyLegalAcceptanceValue(value: unknown): boolean {
+  return value == null || (typeof value === "string" && !value.trim());
+}
+
+function hasLegalAcceptanceValue(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/** Fusionne sans écraser photos connues ni acceptations juridiques déjà en cache. */
 export function mergeProfileScreenRowPreservingPhotos(
   base: Record<string, unknown> | null | undefined,
   row: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...(base ?? {}), ...row };
   for (const key of PROFILE_PHOTO_FIELD_KEYS) {
+    if (
+      (key === "photo_3_url" ||
+        key === "photo_4_url" ||
+        key === "photo_5_url") &&
+      Object.prototype.hasOwnProperty.call(row, key) &&
+      row[key] === null
+    ) {
+      continue;
+    }
     const fromRow = merged[key];
     const fromBase = base?.[key];
     const rowEmpty = typeof fromRow !== "string" || !fromRow.trim();
     const baseFilled = typeof fromBase === "string" && fromBase.trim();
     if (rowEmpty && baseFilled) merged[key] = fromBase;
+  }
+  for (const key of PROFILE_LEGAL_ACCEPTANCE_FIELD_KEYS) {
+    const fromRow = merged[key];
+    const fromBase = base?.[key];
+    if (isEmptyLegalAcceptanceValue(fromRow) && hasLegalAcceptanceValue(fromBase)) {
+      merged[key] = fromBase;
+    }
   }
   return merged;
 }
@@ -115,8 +150,8 @@ async function healCanonicalProfilePhotosInDbIfNeeded(
 
 /** Champs affichés sur Profil / EditProfile — indépendants du palier FAST auth post-OAuth. */
 const PROFILE_SCREEN_SELECT_TIERS: string[] = [
-  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, portrait_path, fullbody_path, activity_photo_path, photo2_path, city, latitude, longitude, discovery_radius_km, location_source, preferred_age_min, preferred_age_max, sport_phrase, intent, looking_for, sport_match_preference, height_cm, updated_at",
-  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, location_source, preferred_age_min, preferred_age_max, sport_phrase, intent, looking_for, sport_match_preference, height_cm, updated_at",
+  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, photo_3_url, photo_4_url, photo_5_url, portrait_path, fullbody_path, activity_photo_path, photo2_path, city, latitude, longitude, discovery_radius_km, location_source, preferred_age_min, preferred_age_max, sport_phrase, intent, looking_for, sport_match_preference, height_cm, updated_at",
+  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, photo_3_url, photo_4_url, photo_5_url, city, latitude, longitude, discovery_radius_km, location_source, preferred_age_min, preferred_age_max, sport_phrase, intent, looking_for, sport_match_preference, height_cm, updated_at",
   "id, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, preferred_age_min, preferred_age_max, sport_phrase, intent, looking_for, updated_at",
   "id, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, sport_phrase, intent, looking_for, updated_at",
   "id, portrait_url, fullbody_url, main_photo_url, avatar_url, city, latitude, longitude, discovery_radius_km, updated_at",

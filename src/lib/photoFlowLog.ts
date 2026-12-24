@@ -1,14 +1,24 @@
 import { photoUrlPrefix } from "./profilePhotoPipelineLog";
 
+export type PhotoFlowUploadSlot =
+  | "portrait"
+  | "activity"
+  | "photo_3"
+  | "photo_4"
+  | "photo_5";
+
 /** SELECT readback diagnostic — toutes les colonnes photo canoniques + legacy. */
 export const PHOTO_FLOW_READBACK_SELECT =
-  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, portrait_path, fullbody_path, activity_photo_path, photo2_path";
+  "id, portrait_url, fullbody_url, main_photo_url, avatar_url, photo_3_url, photo_4_url, photo_5_url, portrait_path, fullbody_path, activity_photo_path, photo2_path";
 
 export type PhotoFlowFieldSnapshot = {
   portrait_url: string | null;
   fullbody_url: string | null;
   main_photo_url: string | null;
   avatar_url: string | null;
+  photo_3_url: string | null;
+  photo_4_url: string | null;
+  photo_5_url: string | null;
   portrait_path: string | null;
   photo2_path: string | null;
   activity_photo_path: string | null;
@@ -20,6 +30,9 @@ const PHOTO_FIELD_KEYS = [
   "fullbody_url",
   "main_photo_url",
   "avatar_url",
+  "photo_3_url",
+  "photo_4_url",
+  "photo_5_url",
   "portrait_path",
   "photo2_path",
   "activity_photo_path",
@@ -63,7 +76,7 @@ export const PhotoFlowLog = {
   /** 1. Photo locale sélectionnée (onboarding / edit). */
   localPhotoSelected(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     fileName?: string;
     fileSize?: number;
     fileType?: string;
@@ -87,7 +100,7 @@ export const PhotoFlowLog = {
   /** @deprecated alias — utiliser localPhotoSelected */
   fileSelected(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     fileName?: string;
     fileSize?: number;
     fileType?: string;
@@ -98,7 +111,7 @@ export const PhotoFlowLog = {
   /** 1. Upload Storage lancé. */
   onboardingUploadStart(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     fileSize?: number;
     fileType?: string;
     objectPath?: string | null;
@@ -115,7 +128,7 @@ export const PhotoFlowLog = {
   /** 1. URL publique / référence retournée par Supabase Storage après upload. */
   supabaseUrlReturned(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     storedRef: string;
     publicUrl?: string | null;
     displayUrl?: string | null;
@@ -136,7 +149,7 @@ export const PhotoFlowLog = {
   /** 1. Upload réussi (fin de pipeline upload). */
   onboardingUploadSuccess(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     storedRef: string;
     displayUrl?: string | null;
   }): void {
@@ -151,7 +164,7 @@ export const PhotoFlowLog = {
   /** 1. Upload échoué. */
   uploadFailed(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     error: string;
     code?: string | number | null;
     objectPath?: string | null;
@@ -167,7 +180,7 @@ export const PhotoFlowLog = {
 
   uploadResult(payload: {
     userId: string;
-    slot: "portrait" | "activity";
+    slot: PhotoFlowUploadSlot;
     ok: boolean;
     storedRef?: string | null;
     displayUrl?: string | null;

@@ -14,11 +14,13 @@ import {
   normalizeProfilePhotoForUpload,
 } from "./profilePhotoNormalize";
 import { uploadProfilePhotoJpegViaCapacitorHttp } from "./profilePhotoCapacitorUpload";
+import { PhotoUploadLog } from "./photoUploadLog";
 import {
   assertProfilePhotoUploadVerified,
   verifyUploadedProfilePhotoPublicUrl,
+  verifyUploadedProfilePhotoViaCapacitorHttp,
 } from "./profilePhotoUploadVerify";
-export type ProfilePhotoSlot = "portrait" | "activity";
+export type ProfilePhotoSlot = "portrait" | "activity" | "photo_3" | "photo_4" | "photo_5";
 
 export type ProfilePhotoUploadResult = {
   objectPath: string;
@@ -27,7 +29,7 @@ export type ProfilePhotoUploadResult = {
   /** Même valeur que `publicUrl` — jamais un path nu sans schéma. */
   storedRef: string;
   /** URL utilisable dans `<img src>` (signée si bucket privé). */
-  displayUrl: string;
+  displayUrl: string | null;
   bucketReadableViaPublicUrl: boolean;
 };
 
@@ -63,8 +65,17 @@ export function buildProfilePhotoObjectPath(
   slot: ProfilePhotoSlot,
   ext: string,
 ): string {
-  const prefix = slot === "portrait" ? "portrait" : "activity";
-  return `${userId}/${prefix}_${Date.now()}.${ext}`;
+  const prefix =
+    slot === "portrait"
+      ? "portrait"
+      : slot === "activity"
+        ? "activity"
+        : slot;
+  const nonce =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
+  return `${userId}/${prefix}_${Date.now()}_${nonce}.${ext}`;
 }
 
 export function buildProfilePhotoPublicUrl(
@@ -136,14 +147,6 @@ export function secondaryProfilePhotoRefs(
   return out;
 }
 
-async function canReadPublicUrl(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: "HEAD" });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Résout une référence BDD → URLs d’aperçu candidates pour `<img>` (WebView iOS).
@@ -181,7 +184,7 @@ export async function resolveProfilePhotoDisplayCandidates(
   }
 
   // URL HTTP(S) déjà en BDD : ne jamais aboutir à aucune candidate si le signing échoue.
-  if (out.length === 0 && (raw.startsWith("http://") || raw.startsWith("https://"))) {
+  if (out.length === 0 && shouldPassThroughProfilePhotoDisplayUrl(raw)) {
     push(raw);
   }
 
@@ -221,7 +224,7 @@ export async function resolveProfilePhotoDisplayUrl(
     console.log("[PROFILE_PHOTO_FIX] direct_url_used", { field: "stored_ref" });
     // Prefer signed when available, but never drop a valid HTTPS URL.
     const candidates = await resolveProfilePhotoDisplayCandidates(supabase, raw);
-    const first = candidates[0] ?? raw;
+    const first = candidates[0] ?? null;
     console.log("[PROFILE_PHOTO_FIX] preview_ready", {
       sourceKind: first === raw ? "direct_https" : "signed_url",
     });
@@ -265,20 +268,28 @@ export async function uploadProfilePhoto(
   userId: string,
   file: File,
   slot: ProfilePhotoSlot,
-  options?: { replaceObjectPath?: string | null },
 ): Promise<ProfilePhotoUploadResult> {
   if (!(file instanceof File)) {
     throw new Error("invalid_file");
   }
 
   // Toujours re-encoder en JPEG (HEIC/PNG → JPEG) avec MIME explicite.
+  // Chaque envoi crée un objet nouveau : un chemin déjà approuvé n'est jamais réécrit.
+  PhotoUploadLog.normalizeStart({
+    slotIndex: -1,
+    uploadSlot: slot,
+    inputMime: file.type || null,
+    inputSize: file.size,
+  });
   const normalizedFile = await normalizeProfilePhotoForUpload(file);
-  const replacePath =
-    typeof options?.replaceObjectPath === "string" ? options.replaceObjectPath.trim() : "";
-  const objectPath =
-    replacePath && replacePath.startsWith(`${userId}/`)
-      ? replacePath.replace(/\.[a-z0-9]+$/i, `.${PROFILE_PHOTO_JPEG_EXT}`)
-      : buildProfilePhotoObjectPath(userId, slot, PROFILE_PHOTO_JPEG_EXT);
+  PhotoUploadLog.normalizeDone({
+    slotIndex: -1,
+    uploadSlot: slot,
+    outputMime: PROFILE_PHOTO_JPEG_MIME,
+    outputSize: normalizedFile.size,
+    outputFileName: normalizedFile.name,
+  });
+  const objectPath = buildProfilePhotoObjectPath(userId, slot, PROFILE_PHOTO_JPEG_EXT);
 
   const resolvedMimeType = PROFILE_PHOTO_JPEG_MIME;
   // Bytes JPEG bruts + Blob typé — transmis tel quel (pas de re-wrap ArrayBuffer sans MIME).
@@ -305,7 +316,7 @@ export async function uploadProfilePhoto(
       originalFileName: file.name,
       blobType: jpegBlob.type || null,
       resolvedMimeType,
-      replaceObjectPath: Boolean(replacePath),
+      replaceObjectPath: false,
     },
   });
   PhotoFlowLog.onboardingUploadStart({
@@ -339,7 +350,7 @@ export async function uploadProfilePhoto(
       bodyKind: "base64_file",
       blobType: jpegBlob.type || null,
       contentTypeHeader: PROFILE_PHOTO_JPEG_MIME,
-      upsertHeaderPresent: true,
+      upsertHeaderPresent: false,
     });
 
     try {
@@ -387,13 +398,13 @@ export async function uploadProfilePhoto(
       bodyKind: "blob",
       blobType: jpegBlob.type || null,
       contentTypeHeader: PROFILE_PHOTO_JPEG_MIME,
-      upsertHeaderPresent: true,
+      upsertHeaderPresent: false,
     });
 
     const { data: uploadData, error: uploadError } = await supabase.storage
       .from(PROFILE_PHOTOS_BUCKET)
       .upload(objectPath, jpegBlob, {
-        upsert: true,
+        upsert: false,
         contentType: PROFILE_PHOTO_JPEG_MIME,
         cacheControl: "3600",
       });
@@ -432,23 +443,51 @@ export async function uploadProfilePhoto(
   }
 
   const publicUrl = buildProfilePhotoPublicUrl(supabase, objectPath);
-  // Bust WKWebView / CDN quand on écrase le même objectPath avec un nouveau MIME.
   const storedRef = `${publicUrl.split("?")[0]}?v=${Date.now()}`;
 
-  const serverVerify = await verifyUploadedProfilePhotoPublicUrl(publicUrl);
+  PhotoUploadLog.storageHeadStart({
+    publicUrl,
+    transport: useNativeCapacitorUpload ? "capacitor_http" : "fetch",
+  });
+  const verificationUrl = await getProfilePhotoSignedUrl(
+    supabase, publicUrl, 300
+  );
+  if (!verificationUrl) {
+    throw new Error("profile_photo_signed_url_failed");
+  }
+  const serverVerify = useNativeCapacitorUpload
+    ? await verifyUploadedProfilePhotoViaCapacitorHttp(verificationUrl)
+    : await verifyUploadedProfilePhotoPublicUrl(verificationUrl);
+  PhotoUploadLog.storageHeadDone({
+    ok: serverVerify.ok,
+    httpStatus: serverVerify.httpStatus,
+    contentType: serverVerify.contentType,
+    contentLength: serverVerify.contentLength,
+    verifyError: serverVerify.ok ? null : serverVerify.error,
+  });
   const serverContentType = serverVerify.contentType;
   const serverContentTypeIsJpeg =
-    typeof serverContentType === "string" &&
-    serverContentType.split(";")[0]?.trim().toLowerCase() === PROFILE_PHOTO_JPEG_MIME;
+    serverVerify.ok ||
+    (typeof serverContentType === "string" &&
+      serverContentType.split(";")[0]?.trim().toLowerCase() === PROFILE_PHOTO_JPEG_MIME);
   console.log("[PROFILE_PHOTO_UPLOAD_SERVER_VERIFY]", {
+    transport: useNativeCapacitorUpload ? "capacitor_http_head" : "fetch_head",
     status: serverVerify.httpStatus,
     ok: serverVerify.ok,
     serverContentType,
     serverContentTypeIsJpeg,
+    verifyError: serverVerify.ok ? null : serverVerify.error,
   });
-  if (!serverContentTypeIsJpeg) {
-    // assert removes the broken object and throws BAD_CONTENT_TYPE / HEAD_FAILED.
-    await assertProfilePhotoUploadVerified(supabase, objectPath, publicUrl);
+  if (!serverVerify.ok && !useNativeCapacitorUpload) {
+    // Web : supprime l’objet si MIME/taille invalides (upload SDK).
+    await assertProfilePhotoUploadVerified(supabase, objectPath, verificationUrl);
+  } else if (!serverVerify.ok && useNativeCapacitorUpload) {
+    // Natif : CapacitorHttp POST a répondu 2xx — ne pas supprimer sur HEAD incertain (WKWebView).
+    console.warn(`${LOG} native_upload_verify_inconclusive`, {
+      slot,
+      objectPath,
+      verify: serverVerify,
+    });
   }
 
   SPLovePhotoLog.uploadSuccess({
@@ -476,29 +515,26 @@ export async function uploadProfilePhoto(
     storedRef,
     displayUrl: publicUrl,
   });
-  const bucketReadableViaPublicUrl = await canReadPublicUrl(publicUrl);
+  const bucketReadableViaPublicUrl = false;
 
   let displayUrl: string | null = null;
   if (isNativeCapacitorApp()) {
     displayUrl = await getProfilePhotoSignedUrl(supabase, publicUrl, 3600);
-  } else if (bucketReadableViaPublicUrl) {
-    displayUrl = publicUrl;
   } else {
     displayUrl = await getProfilePhotoSignedUrl(supabase, publicUrl);
   }
 
   if (!displayUrl) {
     // Upload Storage réussi : l’aperçu est best-effort (HEAD/CORS WebView). On garde l’URL publique canonique.
-    displayUrl = publicUrl;
     SPLovePhotoLog.displayFailed({
       source: "uploadProfilePhoto.preview",
       userId,
       slot,
       objectPath,
       storedRef: publicUrl,
-      error: "preview_fallback_public_url",
+      error: "preview_signed_url_unavailable",
     });
-    console.warn(`${LOG} preview_fallback_public_url`, {
+    console.warn(`${LOG} preview_signed_url_unavailable`, {
       slot,
       publicUrl,
       uploadPath: uploadDataPath ?? objectPath,
@@ -546,7 +582,7 @@ export async function uploadProfilePhoto(
     publicUrl,
     facePhotoUrl,
     activityPhotoUrl,
-    displayUrlPrefix: displayUrl.slice(0, 72),
+    displayUrlPrefix: displayUrl?.slice(0, 72) ?? null,
     bucketReadableViaPublicUrl,
   });
 

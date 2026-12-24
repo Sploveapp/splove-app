@@ -1,24 +1,29 @@
 import type { PushNotificationSchema } from "@capacitor/push-notifications";
+import { likesYouPlaySentPushRoute } from "./playSentNotificationOpen";
 
 export type PushNotificationKind =
   | "like"
   | "message"
   | "match"
   | "play_sent"
+  | "coup_franc"
   | "activity_proposed"
   | "activity_counter"
   | "activity_accepted"
-  | "meetup_confirmed";
+  | "meetup_confirmed"
+  | "ghost_ending";
 
 const PUSH_KINDS = new Set<string>([
   "like",
   "message",
   "match",
   "play_sent",
+  "coup_franc",
   "activity_proposed",
   "activity_counter",
   "activity_accepted",
   "meetup_confirmed",
+  "ghost_ending",
 ]);
 
 export type PushNotificationPayload = {
@@ -80,6 +85,10 @@ export function shouldSuppressForegroundPush(
     return true;
   }
 
+  if (payload.kind === "coup_franc" && (path === "/second-chances" || path.startsWith("/second-chances/"))) {
+    return true;
+  }
+
   if (
     (payload.kind === "message" ||
       payload.kind === "activity_proposed" ||
@@ -118,13 +127,21 @@ export function shouldSuppressForegroundPush(
 }
 
 export function resolvePushRoute(payload: PushNotificationPayload): string | null {
+  if (payload.kind === "play_sent") {
+    return likesYouPlaySentPushRoute(payload.actorId ?? payload.profileId);
+  }
+  if (payload.kind === "ghost_ending") {
+    return "/profile?focus=move-visibility";
+  }
   if (payload.route) {
     return payload.route.startsWith("/") ? payload.route : `/${payload.route}`;
   }
-  switch (payload.kind) {
+  switch (payload.kind as PushNotificationKind | null) {
     case "like":
     case "play_sent":
       return "/likes-you";
+    case "coup_franc":
+      return "/second-chances";
     case "message":
     case "activity_proposed":
     case "activity_counter":

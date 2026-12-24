@@ -32,6 +32,12 @@ import {
 } from "../lib/webOAuthSplash";
 import { showGoogleSignInOverlay, hideGoogleSignInOverlay } from "../lib/googleSignInOverlay";
 import { resolvePostOAuthPath } from "../lib/profileSelect";
+import {
+  isServerAccountDeletedStatus,
+  readAccountDeletionStatus,
+  shouldBlockProfileRecreation,
+} from "../lib/accountDeletionGuard";
+import { clearPersistedAuthSession } from "../lib/clearPersistedAuthSession";
 import { ensureProfileRowForAuthUserId } from "../lib/authProfileSync";
 import { hideCapacitorSplashWhenReady } from "../lib/capacitorNativeSplash";
 import { OAuthConnectingSplash } from "../components/OAuthConnectingSplash";
@@ -190,6 +196,28 @@ export default function AuthCallback() {
     if (!sessionVerify.ok) {
       console.warn("[AuthCallback] redirect blocked — session not verified", sessionVerify.reason);
       failGoogleAndReturnToAuth(sessionVerify.reason);
+      return;
+    }
+    const deletionStatus = await readAccountDeletionStatus(sessionUserId);
+    if (isServerAccountDeletedStatus(deletionStatus)) {
+      await clearPersistedAuthSession();
+      await supabase.auth.signOut({ scope: "local" });
+      await clearPersistedAuthSession();
+      finish();
+      releaseGoogleOAuthFlowLock();
+      releaseOauthLockAndStorage();
+      dismissPostOAuthSplash();
+      hideGoogleSignInOverlay("account_deletion");
+      replaceWithHashRoute("/auth", { force: true });
+      return;
+    }
+    if (shouldBlockProfileRecreation(deletionStatus)) {
+      finish();
+      releaseGoogleOAuthFlowLock();
+      releaseOauthLockAndStorage();
+      dismissPostOAuthSplash();
+      hideGoogleSignInOverlay("account_deletion_incomplete");
+      replaceWithHashRoute("/account-settings", { force: true });
       return;
     }
     await ensureProfileRowForAuthUserId(sessionUserId);

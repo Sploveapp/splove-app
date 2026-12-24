@@ -51,6 +51,7 @@ vi.mock("./oauthVisualMask", () => ({
 
 vi.mock("./sploveIosGoogleOAuth", () => ({
   showSploveIosOAuthConnectingMask: () => Promise.resolve(),
+  hideSploveIosOAuthMask: () => Promise.resolve(),
 }));
 
 vi.mock("./googleSignInOverlay", () => ({

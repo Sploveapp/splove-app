@@ -1,4 +1,4 @@
-import { BETA_MODE } from "../constants/beta";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
 import { supabase } from "../lib/supabase";
 import {
   SUBSCRIPTIONS_SELECT_MINIMAL,
@@ -162,7 +162,7 @@ async function referralPlusOrBeta(profileId: string): Promise<boolean> {
  * Indique si l'utilisateur a accès à SPLove+ (abonnement actif, parrainage temporaire, ou beta via parrain).
  */
 export async function hasPremiumAccess(profileId: string): Promise<boolean> {
-  if (BETA_MODE) return true;
+  if (isPublicBetaFreeMode()) return false;
   const sub = await getActiveSubscription(profileId);
   if (sub != null) return true;
   return referralPlusOrBeta(profileId);

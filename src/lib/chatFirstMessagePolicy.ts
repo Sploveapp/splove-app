@@ -8,6 +8,9 @@
  *
  * **Chat texte** : avant ouverture, seul l’auteur autorisé peut composer ; ensuite les deux.
  * **Activité (chat)** : indépendant du premier message texte (ex. homme F/H peut proposer un créneau).
+ *
+ * Coup franc (Discover) : flux séparé `send_message_via_coup_franc` — ne modifie PAS ces règles.
+ * Voir `src/lib/coupFrancFlow.ts` et RPC `send_coup_franc`.
  */
 
 import {
@@ -30,10 +33,28 @@ function normalizeGenderToken(raw: string | null | undefined): string {
 export function profileGenderBucket(gender: string | null | undefined): ProfileGenderBucket {
   const t = normalizeGenderToken(gender);
   if (!t) return null;
-  if (t === "femme" || t === "femmes" || t === "female" || t === "woman" || t === "women") {
+  if (
+    t === "femme" ||
+    t === "femmes" ||
+    t === "female" ||
+    t === "woman" ||
+    t === "women" ||
+    t === "trans_female" ||
+    t === "trans-female" ||
+    t === "transfemale"
+  ) {
     return "femme";
   }
-  if (t === "homme" || t === "hommes" || t === "male" || t === "man" || t === "men") {
+  if (
+    t === "homme" ||
+    t === "hommes" ||
+    t === "male" ||
+    t === "man" ||
+    t === "men" ||
+    t === "trans_male" ||
+    t === "trans-male" ||
+    t === "transmale"
+  ) {
     return "homme";
   }
   if (
@@ -86,7 +107,7 @@ export function isFreeTextChatMessage(msg: { message_type?: string | null }): bo
   return mt !== "activity_proposal" && mt !== "activity_proposal_response";
 }
 
-function femmeUserIdInPair(params: {
+export function getFemaleUserIdForPair(params: {
   myUserId: string;
   partnerUserId: string;
   myGender: string | null | undefined;
@@ -101,7 +122,24 @@ function senderSentFreeText(
   chatMessages: ChatMessageForFirstPolicy[],
   senderId: string,
 ): boolean {
-  return chatMessages.some((m) => m.sender_id === senderId && isFreeTextChatMessage(m));
+  const normalizedSenderId = senderId.trim().toLowerCase();
+  if (!normalizedSenderId) return false;
+  return chatMessages.some((m) => {
+    const from = (m.sender_id ?? "").trim().toLowerCase();
+    return from === normalizedSenderId && isFreeTextChatMessage(m);
+  });
+}
+
+/** Premier expéditeur d'un message texte libre (ordre d'apparition). */
+export function getFirstFreeTextMessageSenderId(
+  chatMessages: ChatMessageForFirstPolicy[],
+): string | null {
+  for (const msg of chatMessages) {
+    if (!isFreeTextChatMessage(msg)) continue;
+    const senderId = msg.sender_id?.trim();
+    if (senderId) return senderId;
+  }
+  return null;
 }
 
 /**
@@ -132,9 +170,14 @@ export function hasConversationStarted(params: {
   }
 
   if (isStrictFemmeHommePair(params.myGender, params.partnerGender)) {
-    const femmeId = femmeUserIdInPair(params);
+    const femmeId = getFemaleUserIdForPair(params);
     if (!femmeId) return true;
-    return senderSentFreeText(params.chatMessages, femmeId);
+    if (senderSentFreeText(params.chatMessages, femmeId)) return true;
+    // Homme en attente : dès qu'un texte libre du partenaire (la femme) existe, la conversation est ouverte.
+    if (profileGenderBucket(params.myGender) === "homme") {
+      return senderSentFreeText(params.chatMessages, params.partnerUserId);
+    }
+    return false;
   }
 
   if (isSameGenderFemmeFemmeOrHommeHommePair(params.myGender, params.partnerGender)) {
@@ -275,6 +318,103 @@ export function explainCanSendFreeMessage(params: {
   }
 
   return { canSendFreeMessage: true, reason: "default_allowed" };
+}
+
+export type ChatTextSendGateSnapshot = {
+  canSend: boolean;
+  conversationStarted: boolean;
+  reason: FirstMessagePolicyReason;
+  firstMessageSenderId: string | null;
+  femaleUserId: string | null;
+  blockReason: string | null;
+};
+
+/** Évalue la permission d'envoi texte au clic (messages réellement chargés). */
+export function buildChatTextSendGateSnapshot(params: {
+  myUserId: string | null | undefined;
+  partnerUserId: string | null | undefined;
+  chatMessages: ChatMessageForFirstPolicy[];
+  matchInitiatorUserId?: string | null;
+  myGender?: string | null;
+  myIntent?: unknown;
+  partnerGender?: string | null;
+  partnerIntent?: unknown;
+}): ChatTextSendGateSnapshot {
+  const myUserId = params.myUserId?.trim() ?? "";
+  const partnerUserId = params.partnerUserId?.trim() ?? "";
+  const firstMessageSenderId = getFirstFreeTextMessageSenderId(params.chatMessages);
+  const femaleUserId =
+    myUserId && partnerUserId
+      ? getFemaleUserIdForPair({
+          myUserId,
+          partnerUserId,
+          myGender: params.myGender,
+          partnerGender: params.partnerGender,
+        })
+      : null;
+
+  if (!myUserId || !partnerUserId) {
+    return {
+      canSend: false,
+      conversationStarted: false,
+      reason: "no_user",
+      firstMessageSenderId,
+      femaleUserId,
+      blockReason: "no_user",
+    };
+  }
+
+  const hasPairMeta =
+    params.myGender !== undefined &&
+    params.partnerGender !== undefined &&
+    params.myIntent !== undefined &&
+    params.partnerIntent !== undefined;
+
+  const conversationStarted = hasPairMeta
+    ? hasConversationStarted({
+        myUserId,
+        partnerUserId,
+        chatMessages: params.chatMessages,
+        matchInitiatorUserId: params.matchInitiatorUserId,
+        myGender: params.myGender,
+        myIntent: params.myIntent,
+        partnerGender: params.partnerGender,
+        partnerIntent: params.partnerIntent,
+      })
+    : params.chatMessages.some((m) => isFreeTextChatMessage(m));
+
+  const policy = hasPairMeta
+    ? explainCanSendFreeMessage({
+        conversationStarted,
+        myUserId,
+        matchInitiatorUserId: params.matchInitiatorUserId,
+        myGender: params.myGender,
+        myIntent: params.myIntent,
+        partnerGender: params.partnerGender,
+        partnerIntent: params.partnerIntent,
+      })
+    : {
+        canSendFreeMessage: conversationStarted,
+        reason: conversationStarted ? ("conversation_started" as const) : ("no_user" as const),
+      };
+
+  const canSend = policy.canSendFreeMessage;
+  let blockReason: string | null = null;
+  if (!canSend) {
+    if (policy.reason === "hetero_homme_wait") blockReason = "hetero_homme_wait";
+    else if (policy.reason === "same_gender_wait_initiator") blockReason = "same_gender_wait_initiator";
+    else if (policy.reason === "no_user") blockReason = "no_user";
+    else blockReason = policy.reason;
+  }
+
+  return {
+    canSend,
+    conversationStarted,
+    reason: policy.reason,
+    firstMessageSenderId,
+    femaleUserId,
+    blockReason,
+  };
 }
 
 export function buildFirstMessagePolicyBlockMessage(params: {

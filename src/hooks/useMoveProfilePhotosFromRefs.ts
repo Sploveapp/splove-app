@@ -18,12 +18,20 @@ import {
   registerMoveProfilePhotoRowForDiag,
 } from "../lib/iosPhotoDiag";
 import { invalidateMoveProfilePhotoRefCaches } from "../lib/moveProfilePhotoCache";
+import { buildMoveGalleryPhotoRefs } from "../lib/moveProfileGalleryRefs";
 
 const PRIMARY_MOVE_PHOTO_FIELDS = [
   "portrait_url",
   "main_photo_url",
   "avatar_url",
 ] as const;
+
+/** Galerie Move — portrait → main → fullbody → avatar (max 5 refs uniques). */
+export {
+  MOVE_GALLERY_PHOTO_FIELDS,
+  MAX_MOVE_GALLERY_PHOTOS,
+  buildMoveGalleryPhotoRefs,
+} from "../lib/moveProfileGalleryRefs";
 
 function trimUsableMovePhotoRef(value: unknown): string | null {
   const t = typeof value === "string" ? value.trim() : "";
@@ -72,6 +80,70 @@ type MovePhotosDisplayState = {
   onImageLoad: () => void;
   onImageError: () => void;
 };
+
+export type MoveGalleryPhotoSlot = {
+  ref: string;
+  displaySrc: string;
+  isPending: boolean;
+  onImageLoad: () => void;
+  onImageError: () => void;
+};
+
+function useMoveGalleryPhotoSlot(
+  refs: string[],
+  fieldByRef: Record<string, string>,
+  index: number,
+  profileId: string | null | undefined,
+  logSource: string,
+): MovePhotosDisplayState & { ref: string | null } {
+  const ref = refs[index] ?? null;
+  const state = useMoveProfilePhotosFromRefs(
+    ref ? [ref] : [],
+    fieldByRef,
+    profileId,
+    `${logSource}:gallery:${index}`,
+  );
+  return { ...state, ref };
+}
+
+/** Résout jusqu'à 5 photos pour la galerie Move (carousel). */
+export function useMoveProfileGalleryPhotos(
+  profile: ProfilePhotoUrlFields & { id?: string | null },
+  logSource: string,
+): { photos: MoveGalleryPhotoSlot[]; photoCount: number } {
+  const candidates = useMemo(
+    () => buildMoveGalleryPhotoRefs(profile),
+    [
+      profile.id,
+      profile.portrait_url,
+      profile.main_photo_url,
+      profile.fullbody_url,
+      profile.photo_3_url,
+      profile.photo_4_url,
+      profile.photo_5_url,
+      profile.avatar_url,
+    ],
+  );
+
+  const slot0 = useMoveGalleryPhotoSlot(candidates.refs, candidates.fieldByRef, 0, profile.id, logSource);
+  const slot1 = useMoveGalleryPhotoSlot(candidates.refs, candidates.fieldByRef, 1, profile.id, logSource);
+  const slot2 = useMoveGalleryPhotoSlot(candidates.refs, candidates.fieldByRef, 2, profile.id, logSource);
+  const slot3 = useMoveGalleryPhotoSlot(candidates.refs, candidates.fieldByRef, 3, profile.id, logSource);
+  const slot4 = useMoveGalleryPhotoSlot(candidates.refs, candidates.fieldByRef, 4, profile.id, logSource);
+
+  const slots = [slot0, slot1, slot2, slot3, slot4];
+
+  return useMemo(() => {
+    const photos: MoveGalleryPhotoSlot[] = candidates.refs.map((ref, i) => ({
+      ref,
+      displaySrc: slots[i]?.displaySrc ?? "",
+      isPending: slots[i]?.isPending ?? false,
+      onImageLoad: slots[i]?.onImageLoad ?? (() => {}),
+      onImageError: slots[i]?.onImageError ?? (() => {}),
+    }));
+    return { photos, photoCount: photos.length };
+  }, [candidates.refs, slot0, slot1, slot2, slot3, slot4]);
+}
 
 /**
  * Move : première ref valide portrait → main → avatar, repli une fois par ref en erreur.

@@ -6,12 +6,16 @@ import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import { ActivityProposalModal } from "../components/ActivityProposalModal";
 import { PriorityProposalUpsell } from "../components/PriorityProposalUpsell";
 import type { ActivityPayload } from "../lib/chatActivity";
-import { COPY_BANNER_48H, computeProposalSchedule, touchMatchOpenedAt } from "../lib/chatActivity";
+import { COPY_BANNER_48H, touchMatchOpenedAt } from "../lib/chatActivity";
+import {
+  formatActivitySlotLabel,
+  isOpenPreciseActivityProposal,
+} from "../lib/activityProposalResponseWindow";
 import { matchMomentumLine } from "../lib/discoverCardCopy";
 import { ensureConversationWindow } from "../lib/ensureConversationWindow";
-import { BETA_MODE } from "../constants/beta";
-import { buildCreateActivityProposalRpcArgs } from "../lib/messages/activityProposalMutations";
-import { createAutoProposalForMatchIfEligible } from "../services/activityProposals.service";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
+import { createConversationProposal } from "../services/activityProposals.service";
+import { toSupabaseScheduledAtIso } from "../lib/activitySchedule";
 import { useTranslation } from "../i18n/useTranslation";
 import { useProfilePhotoSignedUrl } from "../hooks/useProfilePhotoSignedUrl";
 import ReferralModal from "../components/referral/ReferralModal";
@@ -23,6 +27,7 @@ import {
   setActivitySuggestionDismissedInStorage,
 } from "../lib/matchActivitySuggestion";
 import { fetchPairSportPracticeTypes } from "../lib/matchPairPracticeTypes";
+import { navigateMatchBack } from "../lib/chatConversationRoute";
 import "../styles/animations.css";
 
 export type MatchLocationState = {
@@ -33,6 +38,8 @@ export type MatchLocationState = {
   matchedByUserId?: string | null;
   sharedSports?: string[];
   partnerSportPracticeType?: string | null;
+  /** Route interne explicite pour « ← Retour » (ex. depuis Notifications). */
+  returnTo?: string;
 };
 
 export default function Match() {
@@ -135,27 +142,18 @@ export default function Match() {
   }, [conversationId, matchedByUserId, user?.id]);
 
   useEffect(() => {
-    if (!conversationId || !user?.id) return;
-    void createAutoProposalForMatchIfEligible({
-      conversationId,
-      currentUserId: user.id,
-    }).catch((e) => {
-      console.warn("[Match] auto proposal skipped:", e);
-    });
-  }, [conversationId, user?.id]);
-
-  useEffect(() => {
     async function loadActiveProposal() {
       if (!conversationId) return;
       const { data } = await supabase
         .from("activity_proposals")
-        .select("id")
+        .select("id, status, time_slot, created_at")
         .eq("conversation_id", conversationId)
-        .or("status.eq.pending,status.eq.proposed")
+        .in("status", ["pending", "proposed"])
+        .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      
-      setActiveProposalStatus((data as { id?: string } | null)?.id ? "exists" : null);
+      const row = data as { id?: string; status?: string | null; time_slot?: string | null; created_at?: string | null } | null;
+      setActiveProposalStatus(row?.id && isOpenPreciseActivityProposal(row) ? "exists" : null);
     }
     void loadActiveProposal();
   }, [conversationId, modalOpen]);
@@ -171,29 +169,28 @@ export default function Match() {
   async function sendActivity(payload: ActivityPayload) {
     if (!user?.id) throw new Error(t("not_connected"));
     if (!conversationId) throw new Error(t("conversation_not_found"));
-    const { timeLabel } = computeProposalSchedule(payload.when);
-    console.log("[Activity] create proposal", {
-      conversation_id: conversationId,
+    const scheduledAt =
+      toSupabaseScheduledAtIso(payload.scheduledAt) ?? payload.scheduledAt ?? null;
+    const timeLabel = scheduledAt
+      ? formatActivitySlotLabel(scheduledAt, language === "en" ? "en-GB" : "fr-FR")
+      : "";
+    if (!timeLabel) throw new Error(t("activity_modal_err_datetime"));
+    const { data: conv, error: convErr } = await supabase
+      .from("conversations")
+      .select("match_id")
+      .eq("id", conversationId)
+      .maybeSingle();
+    if (convErr || !conv?.match_id) throw new Error("conversation_not_found");
+    await createConversationProposal({
+      conversationId,
+      proposerId: user.id,
+      matchId: conv.match_id,
       sport: payload.sport,
-      time_slot: timeLabel,
-      location: payload.place.trim() || "À définir",
+      timeSlot: timeLabel,
+      location: payload.place.trim() || t("place_to_define"),
       note: payload.message.trim() || null,
+      scheduledAt,
     });
-    console.log("[Chat] création activité", { conversationId, timeSlot: timeLabel });
-    const { error: proposalErr } = await supabase.rpc(
-      "create_activity_proposal",
-      buildCreateActivityProposalRpcArgs({
-        conversationId,
-        sport: payload.sport,
-        timeSlot: timeLabel,
-        location: payload.place.trim() || "À définir",
-        note: payload.message.trim() || null,
-      }),
-    );
-    if (proposalErr) {
-      console.error("[Chat] création activité erreur", proposalErr);
-      throw new Error(proposalErr.message);
-    }
   }
 
   function goChat() {
@@ -217,8 +214,21 @@ export default function Match() {
     });
   }
 
+  function handleBack() {
+    navigateMatchBack(navigate, state?.returnTo);
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-app-bg font-sans">
+      <div className="mx-auto w-full max-w-md shrink-0 px-5 pt-3">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="text-sm font-medium text-app-muted transition hover:text-app-text"
+        >
+          {`← ${t("back")}`}
+        </button>
+      </div>
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-5 py-10">
         <div className="match-premium-reveal rounded-3xl border border-app-border bg-app-card px-6 py-10 text-center shadow-sm ring-1 ring-app-border">
           {partnerPhoto && (
@@ -314,7 +324,7 @@ export default function Match() {
               Accélérer mes matchs
             </button>
           </div>
-          {!BETA_MODE ? (
+          {!isPublicBetaFreeMode() ? (
             <div className="mt-4 text-left">
               <PriorityProposalUpsell
                 onActivate={() => navigate("/splove-plus")}

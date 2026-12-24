@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
-import { BETA_MODE } from "../constants/beta";
+import { isPublicBetaFreeMode } from "../constants/publicBetaFreeMode";
 import { deferSecondaryWork } from "../lib/deferSecondaryWork";
 import { isNativeCapacitorApp } from "../lib/authRedirect";
 import { hasPremiumAccess } from "../services/premium.service";
 
 export function usePremium(profileId: string | null) {
-  const [hasPlus, setHasPlus] = useState(BETA_MODE);
+  const [hasPlus, setHasPlus] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (BETA_MODE && profileId) {
-      setHasPlus(true);
+    if (isPublicBetaFreeMode()) {
+      setHasPlus(false);
       setIsLoading(false);
       return;
     }

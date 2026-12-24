@@ -1,6 +1,11 @@
 import { supabase } from "./supabase";
 import type { Profile } from "../contexts/AuthContext";
-import { normalizeProfileRowCanonicalPhotos } from "./onboardingProfilePhotos";
+import { moveDebug, moveDebugSupabaseError, type MoveDebugSupabaseError } from "./moveDebug";
+
+export type DiscoverFeedFetchErrorMeta = MoveDebugSupabaseError & {
+  stage: "rpc";
+  query: string;
+};
 
 export type DiscoverFeedRow = {
   profile: Profile | null;
@@ -18,17 +23,35 @@ type RpcFeedRow = {
   feed_reason?: string | null;
 };
 
-const FEED_PROFILE_SELECT =
-  "id, first_name, birth_date, created_at, updated_at, last_active_at, gender, looking_for, intent, sport_feeling, sport_phrase, height_cm, portrait_url, fullbody_url, avatar_url, main_photo_url, city, latitude, longitude, profile_completed, onboarding_completed, onboarding_done, is_photo_verified, photo_status, is_active_mode, sport_practice_type, sport_match_preference, preferred_age_min, preferred_age_max, discovery_radius_km";
+function logDiscoverFeedSupabaseError(
+  error: { code?: string; message?: string; details?: string; hint?: string },
+) {
+  console.warn("[Discover feed] Supabase error", {
+    stage: "rpc",
+    rpc: "get_discover_feed_alive",
+    code: error.code ?? null,
+    message: error.message ?? null,
+    details: error.details ?? null,
+    hint: error.hint ?? null,
+  });
+}
 
 /**
- * Charge le feed Discover : RPC `get_discover_feed_alive`, repli sur `feed_profiles`.
+ * Charge le feed Discover via la RPC `get_discover_feed_alive`.
+ * En cas d'échec, aucune lecture de secours : l'erreur d'origine remonte à Move.
  */
 export async function fetchDiscoverFeedAlive(
   limit: number,
   viewerId: string,
-): Promise<{ rows: DiscoverFeedRow[]; source: "rpc" | "feed_profiles_fallback"; error: string | null }> {
+): Promise<{
+  rows: DiscoverFeedRow[];
+  source: "rpc";
+  error: string | null;
+  errorMeta: DiscoverFeedFetchErrorMeta | null;
+}> {
+  moveDebug("start", { viewerId, limit });
   try {
+    moveDebug("query/rpc", { rpc: "get_discover_feed_alive", p_limit: limit });
     const { data, error } = await supabase.rpc("get_discover_feed_alive", { p_limit: limit });
     if (!error) {
       const rows = ((data ?? []) as RpcFeedRow[]).map((row) => ({
@@ -38,39 +61,40 @@ export async function fetchDiscoverFeedAlive(
         vibe_label: row.vibe_label ?? null,
         feed_reason: row.feed_reason ?? null,
       }));
-      return { rows, source: "rpc", error: null };
+      moveDebug("data", {
+        source: "rpc",
+        rowCount: rows.length,
+        profileIds: rows.map((r) => r.profile?.id ?? null).filter(Boolean),
+        profileNames: rows.map((r) => r.profile?.first_name ?? null).filter(Boolean),
+      });
+      return { rows, source: "rpc", error: null, errorMeta: null };
     }
 
-    console.warn("[Discover feed] get_discover_feed_alive failed — fallback feed_profiles", {
-      code: error.code,
-      message: error.message,
+    moveDebugSupabaseError("error", "get_discover_feed_alive", error, { source: "rpc" });
+    logDiscoverFeedSupabaseError(error);
+    const errorMeta: DiscoverFeedFetchErrorMeta = {
+      stage: "rpc",
+      query: "get_discover_feed_alive",
+      code: error.code ?? null,
+      message: error.message ?? null,
+      details: error.details ?? null,
+      hint: error.hint ?? null,
+    };
+    moveDebug("error", {
+      stage: "rpc_failed",
+      rpcError: errorMeta,
     });
-
-    const { data: feedRows, error: feedErr } = await supabase
-      .from("feed_profiles")
-      .select(FEED_PROFILE_SELECT)
-      .neq("id", viewerId)
-      .eq("profile_completed", true)
-      .limit(Math.min(Math.max(limit, 1), 50));
-
-    if (feedErr) {
-      return { rows: [], source: "feed_profiles_fallback", error: feedErr.message };
-    }
-
-    const rows: DiscoverFeedRow[] = (feedRows ?? []).map((p) => {
-      const normalized =
-        normalizeProfileRowCanonicalPhotos(p as Record<string, unknown>, supabase) ??
-        (p as Record<string, unknown>);
-      return {
-        profile: normalized as unknown as Profile,
-        activity_label: null,
-        availability_label: null,
-        vibe_label: null,
-        feed_reason: "feed_profiles_fallback",
-      };
-    });
-    return { rows, source: "feed_profiles_fallback", error: null };
+    return {
+      rows: [],
+      source: "rpc",
+      error: error.message?.trim() ? error.message : "get_discover_feed_alive",
+      errorMeta,
+    };
   } catch (e) {
+    moveDebug("error", {
+      stage: "fetchDiscoverFeedAlive_throw",
+      message: e instanceof Error ? e.message : String(e),
+    });
     console.warn("[Discover feed] fetch failed", e);
     throw e;
   }

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toSupabaseScheduledAtIso } from "../activitySchedule";
+import { activityProposalDbErrorCode } from "../activityProposalResponseWindow";
 import { CHAT_MESSAGES_TABLE } from "../supabase";
 import { buildInitialActivityProposalPayload, buildUpdatedActivityProposalPayload } from "./activityPayload";
 import { buildMetadataPayloadForInsert, normalizeActivityProposalStatus } from "./activityProposal";
@@ -213,7 +214,8 @@ export async function acceptActivityProposal(
     }),
   );
   if (error) {
-    return { error: { code: "rpc", message: error.message ?? "Réponse impossible." } };
+    const mapped = activityProposalDbErrorCode(error.message);
+    return { error: { code: mapped ? "forbidden" : "rpc", message: mapped ?? error.message ?? "Réponse impossible." } };
   }
   let row = normalizeRpcProposalRow(data);
   if (!row) {
@@ -265,7 +267,10 @@ export async function declineActivityProposal(
     }),
   );
   if (error) {
-    return { error: { code: "rpc", message: error.message ?? "Réponse impossible." } };
+    const mapped = activityProposalDbErrorCode(error.message);
+    return {
+      error: { code: mapped ? "forbidden" : "rpc", message: mapped ?? error.message ?? "Réponse impossible." },
+    };
   }
   let row = normalizeRpcProposalRow(data);
   if (!row) {
@@ -313,7 +318,10 @@ export async function cancelActivityProposal(
     p_proposal_id: args.proposalId,
   });
   if (error) {
-    return { error: { code: "rpc", message: error.message ?? "Annulation impossible." } };
+    const mapped = activityProposalDbErrorCode(error.message);
+    return {
+      error: { code: mapped ? "forbidden" : "rpc", message: mapped ?? error.message ?? "Annulation impossible." },
+    };
   }
   const row = data as ActivityProposalRowLike | null;
   if (!row) {

@@ -2,37 +2,31 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { NAV_ICON_HOVER } from "../constants/theme";
 import { useTranslation } from "../i18n/useTranslation";
-import {
-  matchActiveLikes,
-  matchActiveMessages,
-  matchActiveMove,
-  matchActiveProfile,
-} from "../lib/bottomNavActiveTab";
+import { navigateToMoveHome } from "../lib/chatConversationRoute";
 import { HeaderNotificationButton } from "./HeaderNotificationButton";
+import {
+  ONBOARDING_HEADER_DEBUG,
+  onboardingHeaderDebugOutline,
+} from "../lib/onboardingHeaderDebug";
 
 type GlobalHeaderProps = {
   /** En-tête plus bas pour parcours longs (ex. onboarding). */
   variant?: "default" | "compact";
   /** Compteur notifications in-app (cloche header). */
   inAppUnreadCount?: number;
+  /** Marqueur debug DOM (diagnostic doublon header onboarding). */
+  debugSource?: string;
 };
-
-function logoNavigatesToMove(pathname: string): boolean {
-  return (
-    matchActiveMove(pathname) ||
-    matchActiveLikes(pathname) ||
-    matchActiveMessages(pathname) ||
-    matchActiveProfile(pathname) ||
-    pathname === "/splove-plus" ||
-    pathname.startsWith("/splove-plus/")
-  );
-}
 
 /**
  * En-tête global : marque + déconnexion ; onglets Découvrir / SPLove+ sur les routes concernées.
- * Sur les onglets principaux, le logo SPLove renvoie vers Move (`/move`).
+ * Le logo SPLove renvoie toujours vers Move (`/move`) lorsqu’il est affiché.
  */
-export function GlobalHeader({ variant = "default", inAppUnreadCount = 0 }: GlobalHeaderProps) {
+export function GlobalHeader({
+  variant = "default",
+  inAppUnreadCount = 0,
+  debugSource = "GlobalHeader",
+}: GlobalHeaderProps) {
   const { t, language } = useTranslation();
   const { signOut, isSigningOut } = useAuth();
   const location = useLocation();
@@ -45,7 +39,7 @@ export function GlobalHeader({ variant = "default", inAppUnreadCount = 0 }: Glob
 
   const isDiscover = location.pathname === "/discover";
   const isSplovePlus = location.pathname === "/splove-plus";
-  const logoShortcut = !compact && logoNavigatesToMove(location.pathname);
+  const logoShortcut = !compact;
 
   async function handleLogout() {
     if (isSigningOut) return;
@@ -53,8 +47,9 @@ export function GlobalHeader({ variant = "default", inAppUnreadCount = 0 }: Glob
   }
 
   function goToMove() {
-    if (location.pathname === "/move" || location.pathname.startsWith("/move/")) return;
-    navigate("/move", { replace: true });
+    const path = location.pathname.split("?")[0] ?? location.pathname;
+    if (path === "/move" || path.startsWith("/move/")) return;
+    navigateToMoveHome(navigate);
   }
 
   const headerSafePaddingTop = compact
@@ -86,13 +81,17 @@ export function GlobalHeader({ variant = "default", inAppUnreadCount = 0 }: Glob
 
   return (
     <header
+      data-debug-source={ONBOARDING_HEADER_DEBUG ? debugSource : undefined}
       className={`sticky top-0 z-30 w-full border-b border-app-border/30 bg-app-bg/95 backdrop-blur-md ${
         compact ? "px-4 pb-1.5" : showPrimaryNav ? "px-4 pb-2.5" : "px-6 pb-3"
       }`}
-      style={{ paddingTop: headerSafePaddingTop }}
+      style={{
+        paddingTop: headerSafePaddingTop,
+        ...onboardingHeaderDebugOutline("red"),
+      }}
     >
       <div className="mx-auto flex w-full max-w-md flex-col gap-1">
-        {/* Niveau 1 — marque (raccourci → Move sur les onglets principaux) */}
+        {/* Niveau 1 — marque (raccourci → Move) */}
         <div className="flex w-full items-center justify-between gap-3">
           {logoShortcut ? (
             <button

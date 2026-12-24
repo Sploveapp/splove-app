@@ -2,10 +2,7 @@
  * Utilitaires SPLove
  */
 
-import {
-  PHOTO_VERIFICATION_PLACEHOLDER,
-  PHOTO_VALIDATION_CRITERIA,
-} from "../constants";
+import { PHOTO_VALIDATION_CRITERIA } from "../constants";
 
 /** Résultat de la validation d'une photo de profil */
 export type PhotoValidationResult = {
@@ -32,14 +29,7 @@ export type PhotoValidationResult = {
 export async function validatePhotoForProfile(
   _file: File | string
 ): Promise<PhotoValidationResult> {
-  if (PHOTO_VERIFICATION_PLACEHOLDER) {
-    return {
-      valid: true,
-      faceDetected: true,
-      bodyDetected: true,
-    };
-  }
-
+  // L'approbation réelle passe uniquement par moderate-photo côté serveur.
   // TODO: intégrer face detection ou moderation API
   // Exemple de structure attendue :
   // const analysis = await faceDetectionApi.analyze(file);

@@ -16,9 +16,17 @@ import {
 import {
   isBellCenterNotificationRow,
   notificationDisplayTimestamp,
+  parseNotificationPayload,
   presentNotification,
   sortNotifications,
+  withPlaySentActorAvatar,
 } from "../lib/sploveNotifications";
+import { resolvePlaySentOpenPath } from "../lib/playSentNotificationOpen";
+import {
+  resolveSplovePlayAccess,
+  shouldMaskPlaySentNotification,
+  type SplovePlayAccess,
+} from "../lib/splovePlayAccess";
 import { useTranslation } from "../i18n/useTranslation";
 import { useAuth } from "../contexts/AuthContext";
 import { supabase } from "../lib/supabase";
@@ -30,6 +38,49 @@ import {
   refreshInAppNotificationBadge,
   type InAppNotificationRow,
 } from "../services/inAppNotifications.service";
+
+/** Même ordre que le payload Like (`main_photo_url`, puis portrait, puis avatar). */
+function pickLikeActorPhoto(profile: {
+  main_photo_url?: string | null;
+  portrait_url?: string | null;
+  avatar_url?: string | null;
+}): string {
+  return (
+    (typeof profile.main_photo_url === "string" && profile.main_photo_url.trim()) ||
+    (typeof profile.portrait_url === "string" && profile.portrait_url.trim()) ||
+    (typeof profile.avatar_url === "string" && profile.avatar_url.trim()) ||
+    ""
+  );
+}
+
+async function loadMissingPlaySenderPhotos(
+  rows: InAppNotificationRow[],
+): Promise<Record<string, string>> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== "play_sent") continue;
+    const payload = parseNotificationPayload(row.payload);
+    if (payload.actor_avatar?.trim()) continue;
+    const actorId = payload.actor_id?.trim();
+    if (actorId) ids.add(actorId);
+  }
+  if (ids.size === 0) return {};
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, main_photo_url, portrait_url, avatar_url")
+    .in("id", [...ids]);
+  if (error || !data) return {};
+
+  const found: Record<string, string> = {};
+  for (const profile of data) {
+    const id = typeof profile.id === "string" ? profile.id : "";
+    if (!id) continue;
+    const avatar = pickLikeActorPhoto(profile);
+    if (avatar) found[id] = avatar;
+  }
+  return found;
+}
 
 export default function NotificationsPage() {
   const { t, language } = useTranslation();
@@ -44,6 +95,8 @@ export default function NotificationsPage() {
   const [pushEnabling, setPushEnabling] = useState(false);
   const realtimeRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
+  const [playAccess, setPlayAccess] = useState<SplovePlayAccess | null>(null);
+  const [playSenderPhotos, setPlaySenderPhotos] = useState<Record<string, string>>({});
 
   const dateLocale = language === "en" ? "en-GB" : "fr-FR";
 
@@ -80,6 +133,43 @@ export default function NotificationsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPlayAccess(null);
+    void resolveSplovePlayAccess(userId || null)
+      .then((access) => {
+        if (!cancelled) setPlayAccess(access);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPlayAccess({
+            canSendPremiumPlays: false,
+            canReadReceivedPlays: false,
+            viaSplovePlus: false,
+            viaPlayPack: false,
+            trialQuotaRemaining: null,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const maskPlayIntention = shouldMaskPlaySentNotification(playAccess);
+
+  useEffect(() => {
+    if (!maskPlayIntention) return;
+    let cancelled = false;
+    void loadMissingPlaySenderPhotos(rows).then((found) => {
+      if (cancelled || Object.keys(found).length === 0) return;
+      setPlaySenderPhotos((prev) => ({ ...prev, ...found }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [maskPlayIntention, rows]);
 
   useEffect(() => {
     void refreshPushStatus();
@@ -185,12 +275,22 @@ export default function NotificationsPage() {
       await refreshInAppNotificationBadge(userId || undefined);
       dispatchInAppNotificationsRefresh();
     }
-    const route = presentation.route;
+    let route = presentation.route;
+    if (row.kind === "play_sent") {
+      const payload = parseNotificationPayload(row.payload);
+      const access = await resolveSplovePlayAccess(userId);
+      route = resolvePlaySentOpenPath({
+        canReadReceivedPlays: access.canReadReceivedPlays,
+        actorId: payload.actor_id,
+        actorName: payload.actor_name,
+      });
+    }
+    const navigationState = { returnTo: "/notifications" };
     if (route.includes("?")) {
       const [path, query] = route.split("?");
-      navigate({ pathname: path, search: `?${query}` });
+      navigate({ pathname: path, search: `?${query}` }, { state: navigationState });
     } else {
-      navigate(route);
+      navigate(route, { state: navigationState });
     }
   }
 
@@ -273,7 +373,11 @@ export default function NotificationsPage() {
         ) : (
           <ul className="m-0 mt-5 list-none space-y-2 p-0">
             {sorted.map((row) => {
-              const presentation = presentNotification(row, t);
+              const presentation = presentNotification(
+                maskPlayIntention ? withPlaySentActorAvatar(row, playSenderPhotos) : row,
+                t,
+                { maskPlayIntention },
+              );
               const relativeTime = formatRelativeTime(
                 notificationDisplayTimestamp(row),
                 dateLocale,
