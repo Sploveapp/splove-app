@@ -1060,6 +1060,16 @@ export default function SplovePlusScreen() {
       return;
     }
 
+    if (
+      (feature.key === "undo_swipe_return" && profileUndo > 0) ||
+      (feature.key === "second_chance" && profileSecondChance > 0)
+    ) {
+      setActivating(false);
+      closeActivateConfirm();
+      navigate("/move");
+      return;
+    }
+
     const walletQty = creditsQty[creditType] ?? 0;
     if (
       feature.key === "second_chance" &&
@@ -1522,6 +1532,20 @@ export default function SplovePlusScreen() {
                           ? t("splove_plus_purchasing")
                           : t("splove_plus_subscribe_cta")}
                       </button>
+                  ) : (userId && (
+                    (option.key === "undo" && profileUndo > 0) ||
+                    (option.key === "second_chance" && profileSecondChance > 0)
+                  )) ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        navigate("/move");
+                      }}
+                      className="shrink-0 rounded-xl bg-[#ff2433] px-3 py-1 text-[11px] font-semibold text-white"
+                    >
+                      {isFr ? "Utiliser" : "Use"}
+                    </button>
                   ) : showPackSubscribeCta ? (
                       <button
                         type="button"
