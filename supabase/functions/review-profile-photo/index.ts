@@ -5,6 +5,9 @@ import {
   isSealedPublicationPath,
   objectPathFromStoredUrl,
   sealedPublicationPath,
+  type PhotoSlot,
+  isPhotoSlot,
+  isOptionalPhotoSlot,
 } from "../moderate-photo/publishDecision.ts";
 import {
   clampPreviewTtlSec,
@@ -160,7 +163,7 @@ async function sealCheckedBytes(
 
   const { error } = await admin.storage.from(BUCKET).upload(
     sealPath,
-    new Blob([bytes], { type: "application/octet-stream" }),
+    new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }),
     {
       contentType: "application/octet-stream",
       upsert: false,
@@ -179,7 +182,7 @@ async function sealCheckedBytes(
 type PendingSubmission = {
   resultId: string;
   userId: string;
-  photoSlot: 1 | 2;
+  photoSlot: PhotoSlot;
   storagePath: string;
   expectedHash: string;
 };
@@ -190,13 +193,13 @@ async function loadPendingSubmission(
 ): Promise<PendingSubmission | { error: string; status: number }> {
   const { data: result, error: resultErr } = await admin
     .from("photo_moderation_results")
-    .select("id, user_id, photo_slot, storage_path, status, provider_labels")
+    .select("id, user_id, photo_slot, storage_path, status, provider, provider_labels")
     .eq("id", resultId)
     .maybeSingle();
   if (resultErr || !result) return { error: "result_not_found", status: 404 };
-  if (result.status !== "pending_review") return { error: "not_pending_review", status: 409 };
+  if (result.status !== "pending_review" || result.provider === "processing") return { error: "not_pending_review", status: 409 };
 
-  const photoSlot = result.photo_slot === 1 || result.photo_slot === 2 ? result.photo_slot : null;
+  const photoSlot = isPhotoSlot(result.photo_slot) ? result.photo_slot : null;
   const storagePath = typeof result.storage_path === "string" ? result.storage_path.trim() : "";
   const userId = typeof result.user_id === "string" ? result.user_id : "";
   const labels = result.provider_labels as { content_sha256?: unknown } | null;
@@ -270,6 +273,7 @@ Deno.serve(async (req) => {
       .from("photo_moderation_results")
       .select(ADMIN_RESULT_COLUMNS)
       .eq("status", "pending_review")
+      .or("provider.neq.processing,provider.is.null")
       .order("created_at", { ascending: true });
     if (error) return jsonResponse({ error: "queue_unavailable" }, 500);
     return jsonResponse({ ok: true, action: "list", results: data ?? [] });
@@ -279,7 +283,8 @@ Deno.serve(async (req) => {
     const { count, error } = await admin
       .from("photo_moderation_results")
       .select("id", { count: "exact", head: true })
-      .eq("status", "pending_review");
+      .eq("status", "pending_review")
+      .or("provider.neq.processing,provider.is.null");
     if (error) return jsonResponse({ error: "queue_unavailable" }, 500);
     return jsonResponse({ ok: true, action: "count", count: count ?? 0 });
   }
@@ -343,6 +348,26 @@ Deno.serve(async (req) => {
     if (!again || !contentHashesMatch(expectedHash, again.sha256)) {
       return jsonResponse({ error: "hash_mismatch", profile_updated: false }, 409);
     }
+  }
+
+  if (isOptionalPhotoSlot(photoSlot)) {
+    const { error } = await admin.rpc("commit_optional_photo_submission", {
+      p_result_id: resultId, p_status: decision, p_sha256: expectedHash,
+      p_publish_path: publishPath, p_publish_url: publishUrl,
+      p_provider: null, p_labels: {}, p_risk_score: null,
+      p_reason: rejectReason, p_reviewed_by: moderator.id,
+    });
+    if (error) return jsonResponse({ error: rpcErrorCode(error.message), profile_updated: false }, 409);
+    if (publishPath) {
+      const after = await downloadBytes(admin, publishPath);
+      if (!after || !contentHashesMatch(expectedHash, after.sha256)) {
+        const { error: revertError } = await admin.rpc("revert_optional_photo_submission", {
+          p_result_id: resultId, p_expected_url: publishUrl,
+        });
+        return jsonResponse({ error: revertError ? "bytes_changed_after_write_revert_failed" : "hash_mismatch", profile_updated: Boolean(revertError) }, 409);
+      }
+    }
+    return jsonResponse({ status: decision, profile_updated: decision === "approved", reviewed_by: moderator.id, publish_storage_path: publishPath });
   }
 
   const { data: profile, error: profileErr } = await admin

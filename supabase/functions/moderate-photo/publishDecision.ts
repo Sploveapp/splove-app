@@ -1,3 +1,12 @@
+export type PhotoSlot = 1 | 2 | 3 | 4 | 5;
+export type OptionalPhotoSlot = 3 | 4 | 5;
+export function isPhotoSlot(value: unknown): value is PhotoSlot {
+  return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+export function isOptionalPhotoSlot(value: PhotoSlot): value is OptionalPhotoSlot {
+  return value === 3 || value === 4 || value === 5;
+}
+
 export type PhotoDecisionBand = "approved" | "pending_review" | "rejected";
 
 export type SlotPublication =
@@ -173,7 +182,7 @@ export function contentHashesMatch(expected: string, actual: string | null): boo
 /** Chemin scellé publié : octets contrôlés, non réinscriptible par le titulaire. */
 export function sealedPublicationPath(
   userId: string,
-  photoSlot: 1 | 2,
+  photoSlot: PhotoSlot,
   resultId: string,
   sha256: string,
 ): string {
@@ -184,7 +193,7 @@ export function sealedPublicationPath(
 
 export function isSealedPublicationPath(
   userId: string,
-  photoSlot: 1 | 2,
+  photoSlot: PhotoSlot,
   resultId: string,
   sha256: string,
   storagePath: string,

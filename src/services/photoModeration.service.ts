@@ -3,7 +3,7 @@ import type { ModeratePhotoResponse } from "../types/photoModeration.types";
 
 export async function invokeModeratePhoto(params: {
   userId: string;
-  photoSlot: 1 | 2;
+  photoSlot: 1 | 2 | 3 | 4 | 5;
   storagePath: string;
 }): Promise<{ data: ModeratePhotoResponse | null; error: Error | null }> {
   try {

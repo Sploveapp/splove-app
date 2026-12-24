@@ -1,3 +1,4 @@
+import { isSealedOptionalPhotoRef, type OptionalPhotoSlot } from "../../lib/optionalPhotoModeration";
 import { useCallback, useRef, useState, type CSSProperties } from "react";
 import {
   APP_BG,
@@ -30,6 +31,7 @@ import {
   countEditProfileGalleryPhotos,
   isEditProfilePhotoAwaitingReview,
   type EditProfileMandatoryStatus,
+  type OptionalPhotoStatusBySlot,
 } from "../../lib/editProfilePhotoStatus";
 
 const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
@@ -46,6 +48,7 @@ export type EditProfilePhotoGalleryProps = {
   disabled?: boolean;
   slot1Status?: EditProfileMandatoryStatus | null;
   slot2Status?: EditProfileMandatoryStatus | null;
+  optionalStatusBySlot?: OptionalPhotoStatusBySlot;
   photoStatusReady?: boolean;
 };
 
@@ -106,6 +109,7 @@ export function EditProfilePhotoGallery({
   disabled = false,
   slot1Status = null,
   slot2Status = null,
+  optionalStatusBySlot = {},
   photoStatusReady = true,
 }: EditProfilePhotoGalleryProps) {
   const { t } = useTranslation();
@@ -129,7 +133,12 @@ export function EditProfilePhotoGallery({
   const statusForSlot = (slotIndex: number): EditProfileMandatoryStatus | null => {
     if (slotIndex === 0) return slot1Status;
     if (slotIndex === 1) return slot2Status;
-    return gallery[slotIndex]?.trim() ? "approved" : null;
+    const ref = gallery[slotIndex]?.trim();
+    if (!ref) return null;
+    const slot = (slotIndex + 1) as OptionalPhotoSlot;
+    const submitted = optionalStatusBySlot[slot];
+    if (submitted?.ref === ref) return submitted.status;
+    return isSealedOptionalPhotoRef(ref, slot) ? "approved" : "pending_review";
   };
 
   const statusLabel = (status: EditProfileMandatoryStatus | null): string | null => {
@@ -197,7 +206,7 @@ export function EditProfilePhotoGallery({
   const handleRemove = useCallback(
     (slotIndex: number) => {
       if (busy) return;
-      if (persistedCount <= ONBOARDING_MIN_PHOTOS) {
+      if (slotIndex < 2) {
         onPhotoError(t("edit_profile_photos_min_two"));
         return;
       }
@@ -210,7 +219,7 @@ export function EditProfilePhotoGallery({
   const handleMove = useCallback(
     (fromIndex: number, toIndex: number) => {
       if (busy) return;
-      if (toIndex < 0 || toIndex >= ONBOARDING_MAX_PHOTOS) return;
+      if (fromIndex >= 2 || toIndex < 0 || toIndex >= 2) return;
       if (!gallery[fromIndex]?.trim()) return;
       onPhotoError(null);
       onDraftChange(reorderOnboardingPhotoGallery(gallery, fromIndex, toIndex));
@@ -220,7 +229,7 @@ export function EditProfilePhotoGallery({
 
   const handleSetPrimary = useCallback(
     (index: number) => {
-      if (busy || index <= 0) return;
+      if (busy || index !== 1) return;
       if (!gallery[index]?.trim()) return;
       onPhotoError(null);
       onDraftChange(setGalleryPhotoAsPrimary(gallery, index));
@@ -451,7 +460,7 @@ export function EditProfilePhotoGallery({
                   >
                     {t("replace_photo")}
                   </button>
-                  {savedUrl && !isPrimary ? (
+                  {savedUrl && slotIndex === 1 ? (
                     <button
                       type="button"
                       disabled={busy}
@@ -461,7 +470,7 @@ export function EditProfilePhotoGallery({
                       {t("edit_profile_photos_set_primary")}
                     </button>
                   ) : null}
-                  {savedUrl && persistedCount > ONBOARDING_MIN_PHOTOS ? (
+                  {savedUrl && slotIndex >= 2 ? (
                     <button
                       type="button"
                       disabled={busy}
@@ -471,7 +480,7 @@ export function EditProfilePhotoGallery({
                       {t("onboarding_photo_remove")}
                     </button>
                   ) : null}
-                  {savedUrl && slotIndex > 0 ? (
+                  {savedUrl && slotIndex === 1 ? (
                     <button
                       type="button"
                       disabled={busy}
@@ -482,7 +491,7 @@ export function EditProfilePhotoGallery({
                       ↑
                     </button>
                   ) : null}
-                  {savedUrl && slotIndex < ONBOARDING_MAX_PHOTOS - 1 && gallery[slotIndex + 1]?.trim() ? (
+                  {savedUrl && slotIndex === 0 && gallery[1]?.trim() ? (
                     <button
                       type="button"
                       disabled={busy}

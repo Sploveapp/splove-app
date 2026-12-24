@@ -34,5 +34,7 @@ export function onboardingPhotosFullyPersisted(
 }
 
 export function onboardingGalleryPhotosFullyPersisted(savedUrls: readonly string[]): boolean {
-  return countOnboardingGalleryPersistedSlots(savedUrls) >= 2;
+  const portrait = savedUrls[0]?.trim() ?? "";
+  const activity = savedUrls[1]?.trim() ?? "";
+  return Boolean(portrait && activity && portrait !== activity);
 }

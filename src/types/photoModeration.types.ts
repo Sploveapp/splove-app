@@ -14,6 +14,8 @@ export type ModerationNormalizedScores = {
 
 export type ModeratePhotoResponse = {
   status: PhotoModerationStatus;
+  published_ref?: string | null;
+  result_id?: string;
   risk_score?: number;
   decision_reason?: string;
   ui_reason_code?: string | null;

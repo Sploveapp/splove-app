@@ -55,6 +55,8 @@ import {
   mandatoryPhotoSlotsNeedingModeration,
   storagePathForMandatoryPhoto,
 } from "../lib/editProfilePhotoModeration";
+import { optionalPhotoChanges } from "../lib/optionalPhotoModeration";
+import { submitOptionalPhoto, removeOptionalPhoto } from "../services/optionalPhotoModeration.service";
 import { invokeModeratePhoto } from "../services/photoModeration.service";
 import { photoModerationHeadline, photoModerationRejectedDetail } from "../lib/photoModerationUi";
 import { EditProfilePhotoGallery } from "../components/profile/EditProfilePhotoGallery";
@@ -74,6 +76,7 @@ import {
   isEditProfilePhotoAwaitingReview,
   omitUnpublishedMandatoryPhotoFields,
   type EditProfileMandatoryStatus,
+  type OptionalPhotoStatusBySlot,
 } from "../lib/editProfilePhotoStatus";
 
 type SportOption = { id: string | number; name: string; slug?: string | null; category?: string | null };
@@ -251,6 +254,7 @@ export default function EditProfile() {
   const [draftGalleryUrls, setDraftGalleryUrls] = useState<string[]>(createEmptyOnboardingPhotoGallery);
   const [slot1Status, setSlot1Status] = useState<EditProfileMandatoryStatus | null>(null);
   const [slot2Status, setSlot2Status] = useState<EditProfileMandatoryStatus | null>(null);
+  const [optionalStatusBySlot, setOptionalStatusBySlot] = useState<OptionalPhotoStatusBySlot>({});
   const [photoStatusReady, setPhotoStatusReady] = useState(false);
   const [photoUploadingSlotIndex, setPhotoUploadingSlotIndex] = useState<number | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -673,6 +677,7 @@ export default function EditProfile() {
         if (cancelled) return;
         setSlot1Status(snapshot.slot1.status);
         setSlot2Status(snapshot.slot2.status);
+        setOptionalStatusBySlot(snapshot.optionalStatusBySlot);
         setSavedGalleryUrls(snapshot.gallery);
         setDraftGalleryUrls((current) => {
           const draftHasLocalEdit = current.some(
@@ -882,6 +887,25 @@ export default function EditProfile() {
         ? combineEditProfileModerationOutcomes(moderationOutcomes)
         : { kind: "approved" as const };
 
+      let optionalPhotoNotice: string | null = null;
+      for (const change of optionalPhotoChanges(savedGalleryUrls, draftGalleryUrls)) {
+        try {
+          if (change.remove) {
+            await removeOptionalPhoto(change.slot);
+            continue;
+          }
+          const storagePath = storagePathForMandatoryPhoto(change.ref);
+          if (!storagePath) throw new Error("invalid_optional_photo");
+          const result = await submitOptionalPhoto(user.id, change.slot, storagePath);
+          if (result.error || !result.data) throw result.error ?? new Error("optional_photo_unavailable");
+          if (result.data.status !== "approved" || !result.data.published_ref) {
+            optionalPhotoNotice = t(result.data.status === "rejected" ? "optional_photo_rejected" : "optional_photo_pending");
+          }
+        } catch {
+          optionalPhotoNotice = t("onboarding_error_photo_moderation_unavailable");
+        }
+      }
+
       const sportRows = buildEditProfileSportRows(user.id, selectedSportIds, sportLevelsById);
       try {
         await replaceOwnProfileSports(supabase, user.id, sportRows);
@@ -920,7 +944,7 @@ export default function EditProfile() {
       const statusSnapshot = await hydrateEditProfilePhotoStatus(supabase, user.id, liveGallery);
       const removedRefs = galleryStorageRefsSafeToDelete(
         findRemovedGalleryPhotos(savedGalleryUrls, draftGalleryUrls),
-        statusSnapshot.gallery,
+        [...statusSnapshot.gallery, ...liveGallery],
       );
       for (const ref of removedRefs) {
         const objectPath = profilePhotoObjectPathFromStoredValue(ref);
@@ -931,6 +955,7 @@ export default function EditProfile() {
 
       setSlot1Status(statusSnapshot.slot1.status);
       setSlot2Status(statusSnapshot.slot2.status);
+      setOptionalStatusBySlot(statusSnapshot.optionalStatusBySlot);
       setPhotoStatusReady(true);
       setSavedGalleryUrls(statusSnapshot.gallery);
       setDraftGalleryUrls(statusSnapshot.gallery);
@@ -956,6 +981,10 @@ export default function EditProfile() {
         return;
       }
 
+      if (optionalPhotoNotice) {
+        setMessage(optionalPhotoNotice);
+        return; // Other profile fields were saved; optional moderation does not block Move.
+      }
       navigate("/move", { replace: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("edit_profile_save_error");
@@ -1162,6 +1191,7 @@ export default function EditProfile() {
               disabled={loading}
               slot1Status={slot1Status}
               slot2Status={slot2Status}
+              optionalStatusBySlot={optionalStatusBySlot}
               photoStatusReady={photoStatusReady}
             />
           ) : null}

@@ -1196,6 +1196,8 @@ const en = {
     "Unstable connection. Check your connection and try again.",
   onboarding_photo_err_upload_generic:
     "Could not save this photo. Try again in a moment.",
+  optional_photo_pending: "Optional photo under review. You can continue.",
+  optional_photo_rejected: "Optional photo rejected. Your profile remains available.",
   onboarding_photo_retry: "Retry",
   onboarding_photo_remove: "Remove",
   edit_profile_photos_hint:

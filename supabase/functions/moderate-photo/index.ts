@@ -7,6 +7,9 @@ import {
   objectPathFromStoredUrl,
   sealedPublicationPath,
   type SlotSnapshot,
+  type PhotoSlot,
+  isPhotoSlot,
+  isOptionalPhotoSlot,
 } from "./publishDecision.ts";
 import {
   canAutoApprove,
@@ -29,8 +32,6 @@ type Body = {
   photo_slot?: number;
   storage_path?: string;
 };
-
-type PhotoSlot = 1 | 2;
 
 type ProfileSlotRow = {
   portrait_url: string | null;
@@ -85,17 +86,13 @@ function rejectionCodeFromUi(ui?: string): string | null {
   return m[ui] ?? "non_compliant";
 }
 
-function isPhotoSlot(value: number): value is PhotoSlot {
-  return value === 1 || value === 2;
-}
-
 /** Chemin à un seul segment, préfixe du titulaire, et préfixe de slot. */
 export function isOwnedSlotPath(userId: string, storagePath: string, photoSlot: PhotoSlot): boolean {
   if (!userId || !storagePath.startsWith(`${userId}/`)) return false;
   if (storagePath.includes("..") || storagePath.includes("\\") || storagePath.includes("\0")) return false;
   const rest = storagePath.slice(userId.length + 1);
   if (!rest || rest.includes("/")) return false;
-  return photoSlot === 1 ? rest.startsWith("portrait_") : rest.startsWith("activity_");
+  return photoSlot === 1 ? rest.startsWith("portrait_") : photoSlot === 2 ? rest.startsWith("activity_") : rest.startsWith(`photo_${photoSlot}_`);
 }
 
 export function storedUrlReferencesPath(stored: string | null | undefined, storagePath: string): boolean {
@@ -201,6 +198,16 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: first.error }, 400);
   }
 
+  // Reserve the optional slot before calling the external provider. A later submission supersedes it.
+  const optionalResultId = isOptionalPhotoSlot(photoSlot) ? crypto.randomUUID() : null;
+  if (optionalResultId) {
+    const { error } = await admin.rpc("begin_optional_photo_submission", {
+      p_user_id: userId, p_photo_slot: photoSlot, p_storage_path: storagePath,
+      p_sha256: first.sha256, p_result_id: optionalResultId,
+    });
+    if (error) return jsonResponse({ error: "optional_submission_failed", profile_updated: false }, 409);
+  }
+
   const apiUser = Deno.env.get("SIGHTENGINE_API_USER") ?? "";
   const apiSecret = Deno.env.get("SIGHTENGINE_API_SECRET") ?? "";
 
@@ -242,6 +249,61 @@ Deno.serve(async (req) => {
     decisionBand = "pending_review";
   }
   const bytesChanged = !hashMatches;
+
+  if (optionalResultId) {
+    let optionalPublishPath: string | null = null;
+    let optionalPublishUrl: string | null = null;
+    if (decisionBand === "approved" && hashMatches && providerComplete) {
+      optionalPublishPath = sealedPublicationPath(userId, photoSlot, optionalResultId, first.sha256);
+      const { error: sealError } = await admin.storage.from(BUCKET).upload(
+        optionalPublishPath, new Blob([new Uint8Array(first.bytes)], { type: first.mime }),
+        { contentType: first.mime, upsert: false },
+      );
+      const sealed = await downloadPhoto(admin, optionalPublishPath);
+      if ("error" in sealed || sealed.sha256 !== first.sha256 ||
+          !(await claimSealedOwner(admin, optionalPublishPath, userId))) {
+        const reason = sealError ? "seal_failed" : "hash_mismatch";
+        // Keep the candidate available for human review if sealing failed; never publish it.
+        const { error: pendingError } = await admin.rpc("commit_optional_photo_submission", {
+          p_result_id: optionalResultId, p_status: "pending_review", p_sha256: first.sha256,
+          p_publish_path: null, p_publish_url: null, p_provider: provider,
+          p_labels: {}, p_risk_score: scored.riskScore, p_reason: reason,
+        });
+        if (pendingError) return jsonResponse({ error: reason, profile_updated: false }, 409);
+        return jsonResponse({ status: "pending_review", result_id: optionalResultId,
+          published_ref: null, profile_updated: false, retryable: true, decision_reason: reason });
+      }
+      optionalPublishUrl = storedObjectRef(supabaseUrl, optionalPublishPath);
+    }
+    const { error } = await admin.rpc("commit_optional_photo_submission", {
+      p_result_id: optionalResultId, p_status: decisionBand, p_sha256: first.sha256,
+      p_publish_path: optionalPublishPath, p_publish_url: optionalPublishUrl,
+      p_provider: provider, p_labels: {
+        normalized: buildInternalNormalizedScores(labels, photoSlot),
+        provider_response: providerPayload, provider_code: providerCode,
+        bytes_unchanged: hashMatches,
+      }, p_risk_score: scored.riskScore,
+      p_reason: bytesChanged ? "bytes_changed" : scored.decisionReason,
+    });
+    if (error) return jsonResponse({ error: "optional_commit_failed", profile_updated: false }, 409);
+    if (optionalPublishPath) {
+      const after = await downloadPhoto(admin, optionalPublishPath);
+      if ("error" in after || after.sha256 !== first.sha256) {
+        const { error: revertError } = await admin.rpc("revert_optional_photo_submission", {
+          p_result_id: optionalResultId, p_expected_url: optionalPublishUrl,
+        });
+        return jsonResponse({ error: revertError ? "optional_revert_failed" : "hash_mismatch", profile_updated: Boolean(revertError) }, 409);
+      }
+    }
+    return jsonResponse({
+      status: decisionBand, result_id: optionalResultId, provider,
+      profile_updated: decisionBand === "approved",
+      published_ref: optionalPublishUrl, retryable: !hashMatches || !providerComplete,
+      ui_reason_code: scored.uiReasonCode ?? null,
+      risk_score: scored.riskScore, decision_reason: bytesChanged ? "bytes_changed" : scored.decisionReason,
+      normalized: buildInternalNormalizedScores(labels, photoSlot),
+    });
+  }
 
   const { data: profileRow, error: profileReadErr } = await admin
     .from("profiles")
@@ -301,7 +363,7 @@ Deno.serve(async (req) => {
     publishPath = sealedPublicationPath(userId, photoSlot, resultId, first.sha256);
     const { error: sealErr } = await admin.storage.from(BUCKET).upload(
       publishPath,
-      new Blob([first.bytes], { type: first.mime }),
+      new Blob([new Uint8Array(first.bytes)], { type: first.mime }),
       {
         contentType: first.mime,
         upsert: false,

@@ -4,6 +4,9 @@
  */
 
 export const CLIENT_FORBIDDEN_PHOTO_MODERATION_KEYS = [
+  "photo_3_url",
+  "photo_4_url",
+  "photo_5_url",
   "photo1_status",
   "photo2_status",
   "portrait_photo_status",

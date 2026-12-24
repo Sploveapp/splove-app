@@ -1,3 +1,4 @@
+import { isSealedOptionalPhotoRef, type OptionalPhotoSlot } from "./optionalPhotoModeration";
 import type { ProfilePhotoUrlFields } from "./profilePhotoDisplayUrl";
 import { pickPortraitFirstProfilePhotoStoredRef } from "./profilePhotoDisplayUrl";
 import { resolvePortraitStoredRefFromRow } from "./onboardingProfilePhotos";
@@ -33,6 +34,7 @@ export function buildMoveGalleryPhotoRefs(
   for (const key of MOVE_GALLERY_PHOTO_FIELDS) {
     const t = trimUsableMovePhotoRef(profile?.[key]);
     if (!t || seen.has(t)) continue;
+    if (key.startsWith("photo_") && !isSealedOptionalPhotoRef(t, Number(key[6]) as OptionalPhotoSlot)) continue;
     seen.add(t);
     refs.push(t);
     fieldByRef[t] = key;

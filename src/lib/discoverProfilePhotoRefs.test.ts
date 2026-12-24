@@ -70,7 +70,7 @@ describe("buildMoveGalleryPhotoRefs", () => {
     const fullbody =
       "https://example.supabase.co/storage/v1/object/public/profile-photos/u/fullbody.jpg";
     const photo3 =
-      "https://example.supabase.co/storage/v1/object/public/profile-photos/u/p3.jpg";
+      "https://example.supabase.co/storage/v1/object/public/profile-photos/11111111-1111-1111-1111-111111111111/seal_s3_22222222222222222222222222222222_1234567890abcdef";
     const { refs } = buildMoveGalleryPhotoRefs({
       portrait_url: portrait,
       fullbody_url: fullbody,
@@ -78,6 +78,17 @@ describe("buildMoveGalleryPhotoRefs", () => {
     });
 
     expect(refs).toEqual([portrait, fullbody, photo3]);
+  });
+
+  it("masque les photos facultatives non scellées ou scellées pour le mauvais slot", () => {
+    const portrait = "u/portrait.jpg";
+    const fullbody = "u/activity.jpg";
+    const { refs } = buildMoveGalleryPhotoRefs({
+      portrait_url: portrait, fullbody_url: fullbody,
+      photo_3_url: "u/photo_3_123.jpg",
+      photo_4_url: "11111111-1111-1111-1111-111111111111/seal_s5_22222222222222222222222222222222_1234567890abcdef",
+    });
+    expect(refs).toEqual([portrait, fullbody]);
   });
 
   it("n'inclut pas fullbody sur buildMovePrimaryPhotoRefs", () => {

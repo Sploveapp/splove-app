@@ -14,6 +14,8 @@ import {
   reorderOnboardingPhotoGallery,
   removeOnboardingPhotoAtIndex,
 } from "../../lib/onboardingPhotoGallery";
+import { submitOptionalPhoto, removeOptionalPhoto } from "../../services/optionalPhotoModeration.service";
+import type { OptionalPhotoSlot } from "../../lib/optionalPhotoModeration";
 import { persistOnboardingGalleryPhotos } from "../../lib/persistOnboardingGalleryPhotos";
 import {
   PhotoUploadLog,
@@ -174,6 +176,31 @@ export function OnboardingPhotoGalleryStep({
           return;
         }
 
+        if (slotIndex >= 2) {
+          const result = await submitOptionalPhoto(userId, (slotIndex + 1) as OptionalPhotoSlot, uploaded.objectPath);
+          if (result.error || !result.data || (result.data.status === "approved" && !result.data.published_ref)) {
+            setSlotError(slotIndex, t("onboarding_error_photo_moderation_unavailable"));
+            return;
+          }
+          if (result.data.status === "approved" && result.data.published_ref) {
+            nextUrls[slotIndex] = result.data.published_ref;
+            onSavedUrlsChange(nextUrls);
+            onPersistComplete?.({ id: userId, [`photo_${slotIndex + 1}_url`]: result.data.published_ref });
+          } else {
+            // Keep the candidate in the owner's draft only; server retains any previous approved photo.
+            onSavedUrlsChange(nextUrls);
+            setSlotError(slotIndex, t(result.data.status === "rejected"
+              ? "optional_photo_rejected" : "optional_photo_pending"));
+          }
+          setLocalPreviews((prev) => {
+            const next = [...prev];
+            if (next[slotIndex]?.startsWith("blob:")) URL.revokeObjectURL(next[slotIndex]!);
+            next[slotIndex] = uploaded.displayUrl || null;
+            return next;
+          });
+          return;
+        }
+
         // 5. Upsert profiles + readback obligatoire
         const { row, persistedCount: countAfter } = await persistOnboardingGalleryPhotos(
           supabase,
@@ -247,6 +274,15 @@ export function OnboardingPhotoGalleryStep({
       const nextUrls = removeOnboardingPhotoAtIndex(savedUrls, slotIndex);
       onUploadingSlotChange(slotIndex);
       try {
+        if (slotIndex >= 2) {
+          await removeOptionalPhoto((slotIndex + 1) as OptionalPhotoSlot);
+          onSavedUrlsChange(nextUrls);
+          onPersistComplete?.({ id: userId, [`photo_${slotIndex + 1}_url`]: null });
+          setLocalPreviews((prev) => {
+            const next = [...prev]; next[slotIndex] = null; return next;
+          });
+          return;
+        }
         const { row } = await persistOnboardingGalleryPhotos(supabase, userId, nextUrls, {
           slotIndex,
           expectedStoredRef: "",
@@ -284,7 +320,7 @@ export function OnboardingPhotoGalleryStep({
   const handleMove = useCallback(
     async (fromIndex: number, toIndex: number) => {
       if (uploadingSlotIndex !== null) return;
-      if (toIndex < 0 || toIndex >= ONBOARDING_MAX_PHOTOS) return;
+      if (fromIndex >= 2 || toIndex < 0 || toIndex >= 2) return;
       if (!savedUrls[fromIndex]?.trim()) return;
       clearGlobalErrorIfIdle();
       setSlotError(fromIndex, null);
@@ -389,7 +425,7 @@ export function OnboardingPhotoGalleryStep({
                   )}
                 </span>
                 <div className="flex shrink-0 items-center gap-1">
-                  {slotIndex > 0 && savedUrl ? (
+                  {slotIndex === 1 && savedUrl ? (
                     <button
                       type="button"
                       disabled={isUploading || uploadingSlotIndex !== null}
@@ -400,7 +436,7 @@ export function OnboardingPhotoGalleryStep({
                       ↑
                     </button>
                   ) : null}
-                  {slotIndex < ONBOARDING_MAX_PHOTOS - 1 && savedUrl ? (
+                  {slotIndex === 0 && savedUrl ? (
                     <button
                       type="button"
                       disabled={isUploading || uploadingSlotIndex !== null}

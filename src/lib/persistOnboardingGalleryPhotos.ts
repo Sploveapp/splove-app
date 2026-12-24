@@ -67,7 +67,7 @@ async function upsertGalleryPayloadWithReadback(
   payload: Record<string, unknown>,
   slotIndexForLog: number,
 ): Promise<{ row: Record<string, unknown>; extrasSupported: boolean }> {
-  let payloadToWrite: Record<string, unknown> = { ...payload };
+  let payloadToWrite: Record<string, unknown> = stripExtraGalleryColumnsFromPayload(payload);
   let lastError: { message?: string; code?: string | number } | null = null;
 
   for (let tier = 0; tier < READBACK_SELECT_TIERS.length; tier += 1) {
@@ -222,7 +222,7 @@ export async function ensureOnboardingGalleryPersistedWithReadback(
   const normalized = normalizeGalleryUrls(urls);
   const nonEmptySlots = normalized
     .map((url, index) => ({ index, url: typeof url === "string" ? url.trim() : "" }))
-    .filter((slot) => slot.url.length > 0);
+    .filter((slot) => slot.index < 2 && slot.url.length > 0);
 
   if (nonEmptySlots.length === 0) {
     return { ok: false, error: "gallery_empty", failedPhase: "validate" };

@@ -64,6 +64,7 @@ export function photoModerationHoldReasonLabel(reason: string | null | undefined
 export function photoModerationSlotLabel(slot: number): string {
   if (slot === 1) return "Portrait";
   if (slot === 2) return "Photo d'activité";
+  if (slot >= 3 && slot <= 5) return `Photo facultative ${slot}`;
   return `Emplacement ${slot}`;
 }
 

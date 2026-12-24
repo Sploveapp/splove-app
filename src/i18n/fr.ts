@@ -1215,6 +1215,8 @@ const fr = {
     "Connexion instable. Vérifie ta connexion et réessaie.",
   onboarding_photo_err_upload_generic:
     "Impossible d'enregistrer cette photo. Réessaie dans un instant.",
+  optional_photo_pending: "Photo facultative en cours de vérification. Tu peux continuer.",
+  optional_photo_rejected: "Photo facultative refusée. Ton profil reste disponible.",
   onboarding_photo_retry: "Réessayer",
   onboarding_photo_remove: "Supprimer",
   edit_profile_photos_hint:

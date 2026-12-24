@@ -1,3 +1,5 @@
+import { isSealedOptionalPhotoRef, type OptionalPhotoSlot } from "./optionalPhotoModeration";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createEmptyOnboardingPhotoGallery } from "./onboardingPhotoGallery";
 import { omitChangedMandatoryPhotoPublicationFields } from "./editProfilePhotoModeration";
@@ -13,7 +15,10 @@ export type EditProfileSlotModeration = {
   rejectionCode: string | null;
 };
 
+export type OptionalPhotoStatusBySlot = Partial<Record<OptionalPhotoSlot, { ref: string; status: EditProfileMandatoryStatus }>>;
+
 export type EditProfilePhotoStatusSnapshot = {
+  optionalStatusBySlot: OptionalPhotoStatusBySlot;
   slot1: EditProfileSlotModeration;
   slot2: EditProfileSlotModeration;
   gallery: string[];
@@ -131,7 +136,7 @@ export function countEditProfileGalleryPhotos(input: {
       if (input.slot1Status === "approved") approvedCount += 1;
     } else if (i === 1) {
       if (input.slot2Status === "approved") approvedCount += 1;
-    } else {
+    } else if (isSealedOptionalPhotoRef(ref, (i + 1) as OptionalPhotoSlot)) {
       approvedCount += 1;
     }
   }
@@ -220,9 +225,21 @@ export async function hydrateEditProfilePhotoStatus(
   const gallery = createEmptyOnboardingPhotoGallery();
   gallery[0] = submitted1;
   gallery[1] = submitted2;
-  gallery[2] = trimRef(published[2]) || trimRef(row?.photo_3_url);
-  gallery[3] = trimRef(published[3]) || trimRef(row?.photo_4_url);
-  gallery[4] = trimRef(published[4]) || trimRef(row?.photo_5_url);
+  gallery[2] = row ? trimRef(row.photo_3_url) : trimRef(published[2]);
+  gallery[3] = row ? trimRef(row.photo_4_url) : trimRef(published[3]);
+  gallery[4] = row ? trimRef(row.photo_5_url) : trimRef(published[4]);
+
+  const optionalStatusBySlot: OptionalPhotoStatusBySlot = {};
+  const { data: optionalSubmissions } = await supabase.rpc("get_own_optional_photo_submissions");
+  for (const submission of Array.isArray(optionalSubmissions) ? optionalSubmissions : []) {
+    const slot = submission.photo_slot;
+    if (slot !== 3 && slot !== 4 && slot !== 5) continue;
+    if ((submission.status === "pending_review" || submission.status === "rejected") && typeof submission.storage_path === "string") {
+      const ref = storedRefForObjectPath(supabase, submission.storage_path);
+      gallery[slot - 1] = ref;
+      optionalStatusBySlot[slot as OptionalPhotoSlot] = { ref, status: submission.status };
+    }
+  }
 
   writeSubmittedPhotoCache(userId, { slot1: submitted1, slot2: submitted2 });
 
@@ -233,6 +250,7 @@ export async function hydrateEditProfilePhotoStatus(
   });
 
   return {
+    optionalStatusBySlot,
     slot1: {
       status: slot1Status,
       publishedRef: published1,
