@@ -1,7 +1,7 @@
 # Schéma Supabase — source de vérité
 
 > Généré par `npm run schema:check` — ne pas éditer les sections « Inventaire » à la main.
-> Dernière vérification : 2026-12-20
+> Dernière vérification : 2026-12-24
 
 ## Rôle
 
@@ -163,6 +163,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 - `148_discover_feed_effective_geo.sql`
 - `149_play_feature_entitlement.sql`
 - `150_lock_down_security_definer_views.sql`
+- `151_splove_timed_activation_and_consumable_fulfillment.sql`
 - `152_restore_second_chance_accept_rpc.sql`
 - `153_activity_proposal_response_window_24h.sql`
 - `154_suspend_public_commerce_destination_boost_priority.sql`
@@ -195,7 +196,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_reason` (3 à 280 caractères) et enregistre dans la même transaction `status`, `decision_reason`, `reviewed_by` et `reviewed_at`. L'exécution reste réservée à `service_role`.
 
-## Tables officielles (55)
+## Tables officielles (56)
 
 | Table | Colonnes | Aperçu |
 | --- | --- | --- |
@@ -246,6 +247,7 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | referral_events | 5 | created_at, event_name, id, payload, user_id |
 | reports | 6 | created_at, details, id, reason, reported_id, reporter_id |
 | second_chance_requests | 13 | converted_to_match_at, created_at, id, message, read_at, recipient_id, request_source, responded_at… |
+| splove_apple_consumable_fulfillments | 5 | created_at, original_transaction_id, product_id, transaction_id, user_id |
 | splove_apple_ghost_sandbox_transactions | 3 | created_at, transaction_id, user_id |
 | splove_apple_undo_sandbox_transactions | 1 | transaction_id |
 | sports | 12 | active, category, created_at, id, is_date_friendly, is_niche, is_quick_date, label… |
@@ -446,6 +448,10 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 
 `converted_to_match_at`, `created_at`, `id`, `message`, `read_at`, `recipient_id`, `request_source`, `responded_at`, `result_conversation_id`, `result_match_id`, `sender_id`, `status`, `updated_at`
 
+### splove_apple_consumable_fulfillments
+
+`created_at`, `original_transaction_id`, `product_id`, `transaction_id`, `user_id`
+
 ### splove_apple_ghost_sandbox_transactions
 
 `created_at`, `transaction_id`, `user_id`
@@ -490,12 +496,13 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | feed_profiles_ranked | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step, accepted_terms_version, accepted_privacy_version, ghost_move_visible, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, photo_status |
 | my_meetups | view | profiles.* |
 
-## RPC officielles (155)
+## RPC officielles (159)
 
 | Fonction | Frontend | Fichiers |
 | --- | --- | --- |
 | _splove_credit_apply_delta | — |  |
 | _splove_lock_admin_view | — |  |
+| _splove_start_timed_window | — |  |
 | account_deletion_evidence_retention | — |  |
 | activate_beta_undo_swipe_return | — |  |
 | activity_proposal_slot_is_precise | — |  |
@@ -533,10 +540,9 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | enforce_meetup_proposals_integrity | — |  |
 | enforce_message_body_safety | — |  |
 | enforce_messages_no_active_block | — |  |
-| enforce_profile_completion_flags | — |  |
 
 
-_… et 115 autres fonctions (triggers, internes)._
+_… et 119 autres fonctions (triggers, internes)._
 
 ## Colonnes deprecated / legacy
 

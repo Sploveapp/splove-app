@@ -451,6 +451,14 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 ${schema.migrationsRequired.map((f) => `- \`${f}\``).join("\n")}
 
+## Revue photo humaine (174)
+
+\`public.review_profile_photo_commit\` a désormais une seule signature, à 10 arguments :
+
+\`p_result_id uuid, p_decision text, p_reviewed_by uuid, p_checked_storage_path text, p_publish_storage_path text, p_publish_url text, p_content_sha256 text, p_expected_status text, p_expected_url text, p_reject_reason text\`
+
+L'ancienne signature à 9 arguments est supprimée. Un refus exige \`p_reject_reason\` (3 à 280 caractères) et enregistre dans la même transaction \`status\`, \`decision_reason\`, \`reviewed_by\` et \`reviewed_at\`. L'exécution reste réservée à \`service_role\`.
+
 ## Tables officielles (${schema.tables.size})
 
 ${mdTable(["Table", "Colonnes", "Aperçu"], tableRows)}
