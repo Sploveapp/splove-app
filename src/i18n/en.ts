@@ -1170,6 +1170,7 @@ const en = {
   onboarding_photo_second_required: "Add your 2 photos to continue.",
   onboarding_photo_help_hint:
     "Add 2 photos to continue: a clear photo of you and one in action or full length.",
+  onboarding_photo_approved_restored: "Your previously approved photo has been restored. Check your gallery before continuing.",
   onboarding_photo_err_none: "Add 2 photos to continue.",
   onboarding_photo_err_one_missing: "One more photo is missing.",
   onboarding_photo_err_too_large: "This photo is too large. Try a lighter image.",

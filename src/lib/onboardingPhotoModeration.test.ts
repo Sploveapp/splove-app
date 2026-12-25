@@ -72,6 +72,23 @@ describe("onboardingSubmitIncompleteFlags", () => {
 });
 
 describe("profilePhotosAwaitingModeration", () => {
+  it("ne lance pas de suivi pour deux photos de brouillon non soumises", () => {
+    const refs = {
+      portrait_url: "portrait.jpg",
+      fullbody_url: "sport.jpg",
+    };
+    expect(profilePhotosAwaitingModeration(refs)).toBe(false);
+    expect(profilePhotosAwaitingModeration({
+      ...refs, photo1_status: "pending", photo2_status: "pending",
+    })).toBe(false);
+    expect(profilePhotosAwaitingModeration({
+      ...refs, photo1_status: "rejected", photo2_status: "pending_review",
+    })).toBe(false);
+    expect(bothPrimaryPhotosApproved({
+      photo1_status: "pending", photo2_status: "pending",
+    })).toBe(false);
+  });
+
   it("détecte une inscription en attente sans exiger de recommencer", () => {
     expect(
       profilePhotosAwaitingModeration({

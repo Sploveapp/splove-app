@@ -6,6 +6,7 @@ import {
   galleryIndexToProfilePhotoSlot,
   normalizeGalleryUrls,
 } from "./onboardingPhotoGallery";
+import { galleryReadbackMatchesExpected } from "./onboardingPrimaryPhotoRefs";
 import { isRecoverableUnknownColumnError } from "./profileSelect";
 import { PhotoUploadLog, classifyPhotoUploadError } from "./photoUploadLog";
 
@@ -28,13 +29,6 @@ function readbackValueForSlot(
   const col = columnForSlotIndex(slotIndex);
   const raw = row[col];
   return typeof raw === "string" ? raw.trim() : "";
-}
-
-function readbackMatchesExpected(expected: string, readback: string): boolean {
-  const e = expected.trim();
-  const r = readback.trim();
-  if (!e) return r.length === 0;
-  return Boolean(r) && (r === e || r.split("?")[0] === e.split("?")[0]);
 }
 
 function columnsWrittenFromRow(row: Record<string, unknown>): Record<string, string | null> {
@@ -169,7 +163,7 @@ export async function persistOnboardingGalleryPhotos(
 
   const readbackValue = readbackValueForSlot(row, options.slotIndex);
   const expected = options.expectedStoredRef.trim();
-  const readbackOk = readbackMatchesExpected(expected, readbackValue);
+  const readbackOk = galleryReadbackMatchesExpected(expected, readbackValue);
   const persistedCount = countPersistedGalleryPhotos(urls);
 
   PhotoUploadLog.dbUpsertDone({
@@ -244,7 +238,7 @@ export async function ensureOnboardingGalleryPersistedWithReadback(
 
     for (const { index, url } of nonEmptySlots) {
       const readback = readbackValueForSlot(row, index);
-      if (readbackMatchesExpected(url, readback)) continue;
+      if (galleryReadbackMatchesExpected(url, readback)) continue;
 
       if (index >= 2 && !extrasSupported) {
         console.error("[ONBOARDING_GALLERY] persist_failed_extra_column_missing", {

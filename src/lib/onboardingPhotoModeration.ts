@@ -63,7 +63,12 @@ export function profilePhotosAwaitingModeration(row: {
   const hasPortrait = typeof row.portrait_url === "string" && row.portrait_url.trim().length > 0;
   const hasFullbody = typeof row.fullbody_url === "string" && row.fullbody_url.trim().length > 0;
   if (!hasPortrait || !hasFullbody) return false;
-  return !bothPrimaryPhotosApproved(row);
+  // `pending` est aussi le statut initial d'un brouillon jamais soumis.
+  // Seule une mise en revue explicite du serveur justifie le suivi automatique.
+  const first = normalizePhotoSlotStatus(row.photo1_status);
+  const second = normalizePhotoSlotStatus(row.photo2_status);
+  if (first === "rejected" || second === "rejected") return false;
+  return first === "pending_review" || second === "pending_review";
 }
 
 /** Empêche tout payload client d'écrire les colonnes de modération. */

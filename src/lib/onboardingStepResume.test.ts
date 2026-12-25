@@ -130,6 +130,27 @@ describe("onboardingStepResume", () => {
     ).toEqual({ step: 10, step1SubStep: 0 });
   });
 
+  it("reprend aux photos après validation de Non à l'étape 8", () => {
+    const draft = baseDraft({
+      firstName: "Test Moderation",
+      birthDate: "1990-05-22",
+      gender: "female",
+      interestedIn: ["men", "women"],
+      obLocCity: "Aubagne",
+      obLocLat: 43.29,
+      obLocLng: 5.57,
+      obLocRadiusKm: 25,
+      selectedSportIds: [2],
+      sportLevelsById: { "2": "intermediate" },
+      intent: "sport_buddies",
+      openToAdaptedPractice: "no",
+      photoGallerySavedUrls: ["portrait.jpg", "sport.jpg", "", "", ""],
+    });
+    expect(resolveOnboardingResumePosition(draft, {
+      lastValidatedStep: 8, lastValidatedStep1SubStep: 4,
+    })).toEqual({ step: 9, step1SubStep: 0 });
+  });
+
   it("priorise une étape dont les données manquent même si la progression était plus avancée", () => {
     const draft = baseDraft({
       firstName: "Linda",

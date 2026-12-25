@@ -1187,6 +1187,7 @@ const fr = {
   onboarding_photo_second_required: "Ajoute tes 2 photos pour continuer.",
   onboarding_photo_help_hint:
     "Ajoute 2 photos pour continuer : une photo de toi visible et une photo en activité ou en plein pied.",
+  onboarding_photo_approved_restored: "La photo déjà validée a été restaurée. Vérifie ta galerie avant de continuer.",
   onboarding_photo_err_none: "Ajoute 2 photos pour continuer.",
   onboarding_photo_err_one_missing: "Il manque une deuxième photo.",
   onboarding_photo_err_too_large: "Cette photo est trop volumineuse. Essaie une image plus légère.",

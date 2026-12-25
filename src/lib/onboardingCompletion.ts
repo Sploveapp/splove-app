@@ -1,19 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { selectProfilesFirstMatch } from "./profileSelect";
 import { OnboardingFlowLog } from "./onboardingFlowLog";
 import { profileRowHasCanonicalPhotos } from "./onboardingProfilePhotos";
 import { buildLegalAcceptancePayload } from "./legalDocumentAcceptance";
 import { collectProfileCriticalDataGaps } from "./onboardingDiscoverReadiness";
 import { bothPrimaryPhotosApproved } from "./onboardingPhotoModeration";
-
-const ONBOARDING_COMPLETION_SELECT_TIERS = [
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url, onboarding_sports_count",
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url",
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version, first_name",
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url, onboarding_sports_count",
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name, birth_date, gender, looking_for, portrait_url, fullbody_url, main_photo_url",
-  "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, first_name",
-];
 
 export type OnboardingCompletionWriteResult = {
   row: Record<string, unknown> | null;
@@ -58,7 +48,6 @@ export async function ensureOnboardingCompletionInProfile(
 
   const writeLegalAcceptance = options?.writeLegalAcceptance !== false;
   const payload: Record<string, unknown> = {
-    id: userId,
     updated_at: new Date().toISOString(),
     profile_completed: true,
     onboarding_completed: true,
@@ -70,7 +59,10 @@ export async function ensureOnboardingCompletionInProfile(
 
   const { data, error } = await client
     .from("profiles")
-    .upsert(payload, { onConflict: "id" })
+    // Le profil existe déjà : un UPSERT déclenche BEFORE INSERT sans birth_date
+    // ni statuts photo, avant même la résolution du conflit sur id.
+    .update(payload)
+    .eq("id", userId)
     .select(
       "id, profile_completed, onboarding_completed, onboarding_done, accepted_terms_at, accepted_privacy_at, accepted_terms_version, accepted_privacy_version",
     )
@@ -85,7 +77,17 @@ export async function ensureOnboardingCompletionInProfile(
     return { row: null, error };
   }
 
-  const row = (data ?? { id: userId, ...payload }) as Record<string, unknown>;
+  // Ne jamais synthétiser un succès si RLS ou une suppression concurrente
+  // a empêché l'UPDATE de toucher la ligne, ou si un flag a été refusé.
+  const row = (data ?? null) as Record<string, unknown> | null;
+  if (!row || row.id !== userId ||
+      row.profile_completed !== true ||
+      row.onboarding_completed !== true ||
+      row.onboarding_done !== true) {
+    const confirmationError = { message: "profile_completion_write_not_confirmed" };
+    OnboardingFlowLog.finalSubmitSaved({ userId, source, error: confirmationError.message });
+    return { row: null, error: confirmationError };
+  }
   OnboardingFlowLog.finalSubmitSaved({ userId, source, row });
   return { row, error: null };
 }
@@ -95,19 +97,21 @@ export async function fetchProfileAfterOnboardingSubmit(
   client: SupabaseClient,
   userId: string,
 ): Promise<Record<string, unknown> | null> {
-  const { data, lastError } = await selectProfilesFirstMatch(
-    client,
-    userId,
-    ONBOARDING_COMPLETION_SELECT_TIERS,
-    "[onboarding-completion-reload]",
-  );
+  // L'audit Discover utilise aussi ville, coordonnées, rayon et niveaux sportifs.
+  // Une projection partielle produirait de faux champs manquants après la validation.
+  const { data, error } = await client
+    .from("profiles")
+    .select("*")
+    .eq("id", userId)
+    .maybeSingle();
+  const row = error ? null : (data ?? null) as Record<string, unknown> | null;
   OnboardingFlowLog.profileAfterSubmit({
     userId,
     source: "fetchProfileAfterOnboardingSubmit",
-    row: data,
-    error: lastError?.message ?? null,
+    row,
+    error: error?.message ?? null,
   });
-  return data;
+  return row;
 }
 
 /** Fusionne un patch partiel sans effacer les drapeaux de complétion déjà connus. */

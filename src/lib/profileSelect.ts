@@ -75,6 +75,9 @@ export const PROFILE_LOAD_TIERS_FOR_AUTH: string[] = [
 
 /** Post-login OAuth : drapeaux + champs audit en premier (évite faux « incomplet »). */
 export const PROFILE_LOAD_TIERS_FAST_AUTH: string[] = [
+  // La reprise d'inscription distingue un brouillon d'une vraie revue humaine.
+  // Le palier précédent reste disponible sur les schémas sans ces colonnes.
+  `${PROFILE_SELECT_OAUTH_DISCOVER_GATE}, photo1_status, photo2_status`,
   PROFILE_SELECT_OAUTH_DISCOVER_GATE,
   PROFILE_SELECT_GATE_FLAGS_NAMES,
   PROFILE_SELECT_ULTRA_FLAGS,
