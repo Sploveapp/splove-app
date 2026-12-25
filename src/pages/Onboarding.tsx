@@ -71,7 +71,7 @@ import {
   PROFILE_HEIGHT_CM_MAX,
   PROFILE_HEIGHT_CM_MIN,
 } from "../lib/profileHeightCm";
-import { stashPendingReferralCodeFromSearch, tryCompletePendingReferral } from "../services/referral.service";
+import { stashPendingReferralCodeFromSearch, reservePendingReferral, tryCompletePendingReferral } from "../services/referral.service";
 import {
   DEFAULT_PREFERRED_AGE_MAX,
   DEFAULT_PREFERRED_AGE_MIN,
@@ -838,6 +838,11 @@ export default function Onboarding() {
   useEffect(() => {
     stashPendingReferralCodeFromSearch(searchParams.get("ref"));
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!user?.id || authLoading || isProfileLoading || isProfileComplete) return;
+    void reservePendingReferral(user.id);
+  }, [user?.id, authLoading, isProfileLoading, isProfileComplete, searchParams]);
 
   useEffect(() => {
     console.log("Onboarding variant:", onboardingVariant);
@@ -2619,6 +2624,13 @@ export default function Onboarding() {
         selectedSportsCount: selectedSportIds.length,
       });
 
+      // La réservation serveur doit précéder les flags de complétion.
+      const referralReservation = await reservePendingReferral(authUserId);
+      if (!referralReservation.ok) {
+        setError(t("referral_reservation_retry"));
+        return;
+      }
+
       // La reprise doit partir du profil serveur, jamais d'un ancien fichier brut
       // resté dans le brouillon après une décision de modération.
       const beforeModeration = await supabase
@@ -3352,10 +3364,6 @@ export default function Onboarding() {
         return;
       }
 
-      void tryCompletePendingReferral(authUserId).then((r) => {
-        if (r.ok) void refetchProfile();
-      });
-
       let sessionOk = await syncAuthSession();
       if (!sessionOk) {
         await new Promise((r) => setTimeout(r, 400));
@@ -3527,6 +3535,8 @@ export default function Onboarding() {
       if (moderationBanner) {
         await new Promise((r) => window.setTimeout(r, 1400));
       }
+      // La conversion est idempotente et retentée sur Move en cas de réseau indisponible.
+      void tryCompletePendingReferral(authUserId);
       console.log("[Onboarding submit] success → move");
       clearOnboardingUiLocalCache();
       clearProfilePhotoResolutionCache();

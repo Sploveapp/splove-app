@@ -1,200 +1,148 @@
 import { supabase } from "../lib/supabase";
+import { getPublicAppOrigin, isNativeCapacitorApp } from "../lib/authRedirect";
+import { normalizeReferralCode, selectReferralCandidate, parseReferralStatus, type ReferralStatus } from "../lib/referralPolicy";
 
+export type { ReferralStatus };
 export const PENDING_REFERRAL_STORAGE_KEY = "splove_pending_referral_code";
+const OWNER_KEY = "splove_pending_referral_owner";
+const handledKey = (userId: string) => `splove_referral_handled:${userId}`;
+let memoryCode: string | null = null;
+let memoryOwner: string | null = null;
 
-function migrateSessionPendingReferralToLocal(): void {
+function readPending(): { code: string | null; owner: string | null } {
   try {
-    const fromSs = sessionStorage.getItem(PENDING_REFERRAL_STORAGE_KEY);
-    if (!fromSs) return;
-    if (!localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY)) {
-      localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, fromSs);
+    const code = normalizeReferralCode(localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY));
+    if (code) return { code, owner: localStorage.getItem(OWNER_KEY) };
+    const legacy = normalizeReferralCode(sessionStorage.getItem(PENDING_REFERRAL_STORAGE_KEY));
+    if (legacy) {
+      localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, legacy);
+      sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+      return { code: legacy, owner: null };
     }
+  } catch { /* Private browsing/storage unavailable: retain in-memory copy. */ }
+  return { code: memoryCode, owner: memoryOwner };
+}
+
+function storePending(code: string | null, owner: string | null) {
+  memoryCode = code;
+  memoryOwner = owner;
+  try {
+    if (code) localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, code);
+    else localStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+    if (owner) localStorage.setItem(OWNER_KEY, owner);
+    else localStorage.removeItem(OWNER_KEY);
     sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
+  } catch { /* Best effort; email signup also carries the code in user metadata. */ }
 }
 
 export function stashPendingReferralCodeFromSearch(refParam: string | null): void {
-  const t = (refParam ?? "").trim().toUpperCase();
-  if (t.length < 4) return;
-  try {
-    localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, t);
-    try {
-      sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-  } catch {
-    /* ignore */
+  const code = normalizeReferralCode(refParam);
+  if (!code || readPending().code === code) return;
+  storePending(code, null);
+}
+
+/** Only an unbound invitation may accompany a new email signup. */
+export function readReferralCodeForSignUp(): string | null {
+  const pending = readPending();
+  return pending.owner ? null : pending.code;
+}
+
+export function bindReferralCodeToSignup(userId: string, code: string | null): void {
+  const pending = readPending();
+  if (code && pending.code === code && (!pending.owner || pending.owner === userId)) {
+    storePending(code, userId);
   }
 }
 
-function readPendingReferralCode(): string | null {
-  migrateSessionPendingReferralToLocal();
-  try {
-    return localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY);
-  } catch {
-    return null;
+type ReferralResult = { ok: boolean; error?: string };
+const definitiveClaimErrors = new Set([
+  "registration_closed", "invalid_code", "not_found", "self_referral", "referrer_ineligible",
+]);
+const handledInMemory = new Map<string, string>();
+const reservationsInFlight = new Map<string, Promise<ReferralResult>>();
+
+async function reserve(userId: string): Promise<ReferralResult> {
+  const { data: { session }, error } = await supabase.auth.getSession();
+  const pending = readPending();
+  if (error || session?.user.id !== userId) return { ok: false, error: "session" };
+  let handled = handledInMemory.get(userId) ?? null;
+  try { handled = localStorage.getItem(handledKey(userId)) ?? handled; } catch { /* noop */ }
+  const code = selectReferralCandidate(pending, userId, session.user.user_metadata?.splove_referral_code, handled);
+  if (!code) return { ok: true };
+
+  if (pending.code === code && (!pending.owner || pending.owner === userId)) storePending(code, userId);
+  const result = await supabase.rpc("claim_referral_invite", { p_code: code });
+  if (result.error) {
+    console.warn("[referral] claim_referral_invite", result.error.message);
+    return { ok: false, error: result.error.message };
   }
-}
-
-function clearPendingReferralCode(): void {
-  try {
-    localStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
-  try {
-    sessionStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-type CompleteReferralRpc = {
-  ok?: boolean;
-  error?: string;
-  already_completed?: boolean;
-};
-
-/**
- * Après profil créé + onboarding terminé : applique le code ?ref= (localStorage).
- * Idempotent ; auth.uid doit être p_user_id.
- */
-export async function tryCompletePendingReferral(userId: string): Promise<{ ok: boolean; error?: string }> {
-  const code = readPendingReferralCode();
-  if (!code || code.length < 4) return { ok: true };
-
-  const { data, error } = await supabase.rpc("complete_referral", {
-    p_user_id: userId,
-    p_referral_code: code,
-  });
-
-  if (error) {
-    console.warn("[referral] complete_referral", error.message);
-    return { ok: false, error: error.message };
-  }
-
-  const j = (data ?? null) as CompleteReferralRpc | null;
-  if (j?.ok === true) {
-    clearPendingReferralCode();
+  const claim = result.data as { ok?: boolean; error?: string } | null;
+  if (claim?.ok === true || (claim?.error && definitiveClaimErrors.has(claim.error))) {
+    // Successful reservations live in the DB. Invalid or late links never block normal registration.
+    handledInMemory.set(userId, code);
+    try { localStorage.setItem(handledKey(userId), code); } catch { /* noop */ }
+    const latest = readPending();
+    if (latest.code === code && (!latest.owner || latest.owner === userId)) storePending(null, null);
     return { ok: true };
   }
-  const fatal = ["self_referral", "already_referred"];
-  if (j?.error && fatal.includes(j.error)) {
-    clearPendingReferralCode();
-  }
-  return { ok: Boolean(j?.ok), error: j?.error };
+  return { ok: false, error: claim?.error ?? "reservation_failed" };
 }
 
-/** Code stable SPLOVE + 6 caractères (début de l’UUID sans tirets, en majuscules). */
-export function buildStableReferralCodeFromUserId(userId: string): string {
-  const hex = userId.replace(/-/g, "").slice(0, 6).toUpperCase();
-  return `SPLOVE${hex}`;
+/** Must run before the first completion flag is written. One request per account at a time. */
+export function reservePendingReferral(userId: string): Promise<ReferralResult> {
+  const existing = reservationsInFlight.get(userId);
+  if (existing) return existing;
+  const task = reserve(userId)
+    .catch(() => ({ ok: false, error: "reservation_failed" }))
+    .finally(() => reservationsInFlight.delete(userId));
+  reservationsInFlight.set(userId, task);
+  return task;
 }
 
-/** Met à jour profiles.referral_code si la colonne et les droits le permettent ; sinon noop (le code reste utilisable localement). */
-export async function tryPersistProfileReferralCode(userId: string, code: string): Promise<void> {
-  const { error } = await supabase.from("profiles").update({ referral_code: code }).eq("id", userId);
-  if (!error) return;
-  const low = (error.message ?? "").toLowerCase();
-  const missingColumn =
-    error.code === "42703" ||
-    low.includes("does not exist") ||
-    (low.includes("column") && low.includes("referral_code"));
-  if (!missingColumn) {
-    console.warn("[referral] tryPersistProfileReferralCode", error.message);
-  }
+/** Never grant client-side: the server checks the saved reservation and the completed profile. */
+export async function tryCompletePendingReferral(userId: string): Promise<ReferralResult> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user.id !== userId) return { ok: false, error: "session" };
+    const { data, error } = await supabase.rpc("complete_referral", {
+      p_user_id: userId,
+      p_referral_code: null,
+    });
+    if (error) {
+      console.warn("[referral] complete_referral", error.message);
+      return { ok: false, error: error.message };
+    }
+    const result = data as { ok?: boolean; error?: string } | null;
+    return { ok: result?.ok === true, error: result?.error };
+  } catch { return { ok: false, error: "completion_failed" }; }
 }
 
-export type GrowthProfileRow = {
-  referral_code?: string | null;
-  referred_by_user_id?: string | null;
-  rewind_credits?: number | null;
-  referral_plus_until?: string | null;
-  boost_credits?: number | null;
-  beta_splove_plus_unlocked?: boolean | null;
-};
-
-export async function fetchGrowthProfileFields(userId: string): Promise<GrowthProfileRow | null> {
-  const baseCols = ["boost_credits", "beta_splove_plus_unlocked"];
-  let cols = [...baseCols];
-
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    console.log("[PROFILE_QUERY_SAFE]", cols.join(", "));
-    const { data, error } = await supabase
-      .from("profiles")
-      .select(cols.join(", "))
-      .eq("id", userId)
-      .maybeSingle();
-
-    if (!error) return data as unknown as GrowthProfileRow;
-
-    const low = (error.message ?? "").toLowerCase();
-    const missing =
-      error.code === "42703" || low.includes("does not exist") || low.includes("could not find");
-    if (!missing) {
-      console.warn("[referral] fetchGrowthProfileFields", error.message);
+export async function getMyReferralStatus(userId: string): Promise<ReferralStatus | null> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user.id !== userId) return null;
+    const { data, error } = await supabase.rpc("get_my_referral_status");
+    if (error) {
+      console.warn("[referral] get_my_referral_status", error.message);
       return null;
     }
-
-    const m = (error.message ?? "").match(/column\s+["']?([a-zA-Z0-9_]+)["']?/i);
-    const missingCol = m?.[1] ?? null;
-    if (!missingCol || !cols.includes(missingCol)) {
-      console.log("[PROFILE_QUERY_SAFE]", baseCols.join(", "));
-      const safe = await supabase
-        .from("profiles")
-        .select(baseCols.join(", "))
-        .eq("id", userId)
-        .maybeSingle();
-      if (safe.error) return null;
-      return safe.data as unknown as GrowthProfileRow;
-    }
-
-    cols = cols.filter((c) => c !== missingCol);
-    if (cols.length === 0) return null;
-  }
-
-  return null;
+    return parseReferralStatus(data);
+  } catch { return null; }
 }
 
-/** Lien d’inscription avec parrain (HashRouter : path en hash). */
+/** Compatibility for the real-life session share button; no generated code fallback. */
+export async function fetchGrowthProfileFields(userId: string): Promise<{ referral_code: string | null } | null> {
+  const status = await getMyReferralStatus(userId);
+  return status ? { referral_code: status.code } : null;
+}
+
+/** Use the actual SPA auth entry, not an unverified marketing redirect. */
 export function buildAuthReferralLink(referralCode: string): string {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const localWeb = typeof window !== "undefined" && !isNativeCapacitorApp()
+    && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const origin = localWeb ? window.location.origin : getPublicAppOrigin();
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/?$/, "/");
-  return `${origin}${base}#/auth?ref=${encodeURIComponent(referralCode)}`;
+  return `${origin.replace(/\/$/, "")}${base}#/auth?mode=signup&ref=${encodeURIComponent(referralCode)}`;
 }
 
-/** Lien public pour partages (marketing) — doit rediriger côté hôte vers `/auth` + `ref` si besoin. */
-export function buildPublicSploveInviteLink(referralCode: string): string {
-  const code = referralCode.trim().toUpperCase();
-  return `https://splove.app?ref=${encodeURIComponent(code)}`;
-}
-
-/** Nombre de lignes où l’utilisateur est parrain (tous statuts). */
-export async function countReferralsRowsByReferrer(userId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from("referrals")
-    .select("id", { count: "exact", head: true })
-    .eq("referrer_id", userId);
-  if (error) {
-    console.warn("[referral] countReferralsRowsByReferrer", error.message);
-    return 0;
-  }
-  return count ?? 0;
-}
-
-/** Nombre de filleuls récompensés (referrals.status = rewarded). */
-export async function countReferralsAsReferrer(userId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from("referrals")
-    .select("id", { count: "exact", head: true })
-    .eq("referrer_id", userId)
-    .eq("status", "rewarded");
-  if (error) {
-    console.warn("[referral] countReferralsAsReferrer", error.message);
-    return 0;
-  }
-  return count ?? 0;
-}
+export const buildPublicSploveInviteLink = buildAuthReferralLink;

@@ -185,7 +185,7 @@ export function RealLifeSessionPanel({
             <button
               type="button"
               className="w-full rounded-xl border border-app-border py-2 text-[12px] font-semibold text-app-text hover:bg-app-border"
-              onClick={() => void navigate("/profile")}
+              onClick={() => void navigate("/invite")}
             >
               {t("rl_session_see_referral_code")}
             </button>

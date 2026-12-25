@@ -168,8 +168,6 @@ import {
 } from "../lib/postLoginPerf";
 import { asAgePreferenceScalar } from "../lib/profileAge";
 import { practiceCompatibilityScore } from "../lib/sportPracticeCompatibilityScore";
-import ReferralCard from "../components/referral/ReferralCard";
-import ReferralModal from "../components/referral/ReferralModal";
 import { DiscoverLocalImpactCard } from "../components/discover/DiscoverLocalImpactCard";
 import { DiscoverDestinationSection } from "../components/discover/DiscoverDestinationSection";
 import { DiscoverDestinationSheet } from "../components/discover/DiscoverDestinationSheet";
@@ -184,11 +182,6 @@ import {
   resolveMatchIntroVariant,
   type MatchIntroVariant,
 } from "../lib/matchIntroVariant";
-import {
-  getOrCreateReferralCode,
-  getReferralVariant,
-  trackReferralEvent,
-} from "../lib/referral";
 import { applyMoveProfileRotationForFeedCommit } from "../lib/moveFirstProfileRotation";
 import {
   decideDiscoverAgeReload,
@@ -198,11 +191,7 @@ import {
   sortDiscoverTailPreservingHead,
   stabilizeDiscoverCommitOrder,
 } from "../lib/discoverFeedStability";
-import {
-  countReferralsAsReferrer,
-  countReferralsRowsByReferrer,
-  fetchGrowthProfileFields,
-} from "../services/referral.service";
+import { tryCompletePendingReferral } from "../services/referral.service";
 import { trackEvent, getAbVariant, SECOND_CHANCE_COPY_TEST } from "../lib/analytics";
 import {
   buildDiscoverSearchViewer,
@@ -1967,39 +1956,7 @@ export default function Discover() {
   const [crossingList, setCrossingList] = useState<
     { target_id: string; state: string; first_name: string | null }[]
   >([]);
-  const referralVariant = useMemo(
-    () => (currentUserId ? getReferralVariant(currentUserId) : "A"),
-    [currentUserId],
-  );
-  const [referralModalOpen, setReferralModalOpen] = useState(false);
   const [destinationSheetOpen, setDestinationSheetOpen] = useState(false);
-  const [referralCodeState, setReferralCodeState] = useState<string | null>(null);
-  const inviteViewTrackedRef = useRef(false);
-  const referralModalWasOpenRef = useRef(false);
-  const [localImpact, setLocalImpact] = useState({
-    invitesCount: 0,
-    successfulReferrals: 0,
-    boostCredits: 0,
-  });
-  const [localImpactLoading, setLocalImpactLoading] = useState(false);
-
-  const loadLocalImpact = useCallback(async () => {
-    if (!currentUserId) return;
-    setLocalImpactLoading(true);
-    try {
-      const [invitesCount, successfulReferrals, growth] = await Promise.all([
-        countReferralsRowsByReferrer(currentUserId),
-        countReferralsAsReferrer(currentUserId),
-        fetchGrowthProfileFields(currentUserId),
-      ]);
-      const bc = growth?.boost_credits;
-      const boostCredits =
-        typeof bc === "number" && Number.isFinite(bc) ? Math.max(0, Math.floor(bc)) : 0;
-      setLocalImpact({ invitesCount, successfulReferrals, boostCredits });
-    } finally {
-      setLocalImpactLoading(false);
-    }
-  }, [currentUserId]);
 
   const refreshRewindStatus = useCallback(() => {
     void getDiscoverRewindStatus()
@@ -2220,26 +2177,13 @@ export default function Discover() {
   }, [loading, feedReady, errorMessage, viewerGeoBlocked, profilesCardStack.length]);
 
   useEffect(() => {
-    inviteViewTrackedRef.current = false;
-  }, [currentUserId]);
-
-  useEffect(() => {
     if (!currentUserId) return;
-    let cancelled = false;
     const cancelDefer = deferSecondaryWork(() => {
       void runPostLoginOptionalBatch("discover", async () => {
         refreshRewindStatus();
-        const code = await getOrCreateReferralCode(
-          currentUserId,
-          profile?.first_name ?? null,
-        ).catch((e) => {
-          console.warn("[Discover] getOrCreateReferralCode skipped", e);
-          return null;
-        });
-        if (!cancelled && code) setReferralCodeState(code);
-        await loadLocalImpact().catch((e) => {
-          console.warn("[Discover] loadLocalImpact skipped", e);
-        });
+        // Retry an already-reserved conversion after a network interruption.
+        // No local invitation or credit write is needed.
+        void tryCompletePendingReferral(currentUserId);
         if (!DISCOVER_BETA_SIMPLE_PIPELINE) {
           await mergeDiscoverViewerOptionalFields(
             supabase,
@@ -2249,40 +2193,8 @@ export default function Discover() {
         }
       });
     }, 3_000);
-    return () => {
-      cancelled = true;
-      cancelDefer();
-    };
-  }, [currentUserId, profile?.first_name, refreshRewindStatus, loadLocalImpact]);
-
-  useEffect(() => {
-    if (referralModalWasOpenRef.current && !referralModalOpen && currentUserId) {
-      void loadLocalImpact().catch((e) => {
-        console.warn("[Discover diagnostics] loadLocalImpact (modal-close) rejected", e);
-      });
-    }
-    referralModalWasOpenRef.current = referralModalOpen;
-  }, [referralModalOpen, currentUserId, loadLocalImpact]);
-
-  useEffect(() => {
-    const eligible =
-      Boolean(currentUserId) &&
-        feedReady &&
-        !loading &&
-        !errorMessage &&
-        !viewerGeoBlocked &&
-        profilesCardStack.length <= 3;
-    if (!eligible || inviteViewTrackedRef.current) return;
-    inviteViewTrackedRef.current = true;
-    const cancelDefer = deferSecondaryWork(() => {
-      void trackReferralEvent("invite_view", { variant: referralVariant, source: "discover" }).catch(
-        (e) => {
-          console.warn("[Discover] referral_events skipped", e);
-        },
-      );
-    }, 2_200);
-    return () => cancelDefer();
-  }, [currentUserId, feedReady, loading, errorMessage, viewerGeoBlocked, profilesCardStack.length, referralVariant]);
+    return cancelDefer;
+  }, [currentUserId, profile?.first_name, refreshRewindStatus]);
 
   function openReportPhotoFromDiscover(p: ProfileWithAffinity) {
     setDiscoverMenuProfileId(null);
@@ -4741,33 +4653,7 @@ export default function Discover() {
                 />
               ) : null}
               {currentUserId ? (
-                <DiscoverLocalImpactCard
-                  invitesCount={localImpact.invitesCount}
-                  successfulReferrals={localImpact.successfulReferrals}
-                  boostCredits={localImpact.boostCredits}
-                  loading={localImpactLoading}
-                  onInviteClick={() => {
-                    void trackReferralEvent("invite_click", {
-                      variant: referralVariant,
-                      source: "discover_local_impact",
-                    });
-                    setReferralModalOpen(true);
-                  }}
-                />
-              ) : null}
-              {currentUserId && !loading && !errorMessage && !viewerGeoBlocked && profilesCardStack.length <= 3 ? (
-                <div className="mx-auto w-full max-w-[21rem] text-left">
-                  <ReferralCard
-                    variant={referralVariant}
-                    onInvite={() => {
-                      void trackReferralEvent("invite_click", {
-                        variant: referralVariant,
-                        source: "discover",
-                      });
-                      setReferralModalOpen(true);
-                    }}
-                  />
-                </div>
+                <DiscoverLocalImpactCard onInviteClick={() => navigate("/invite")} />
               ) : null}
               {currentUserId ? (
                 <div className="mx-auto flex max-w-[21rem] flex-wrap items-center justify-center gap-2">
@@ -5139,13 +5025,6 @@ export default function Discover() {
           }}
         />
       ) : null}
-
-      <ReferralModal
-        open={referralModalOpen}
-        onClose={() => setReferralModalOpen(false)}
-        referralCode={referralCodeState}
-        variant={referralVariant}
-      />
 
       <MatchIntroModal
         open={pendingMatchIntro != null}

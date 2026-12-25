@@ -40,7 +40,6 @@ const SPORT_PHRASE_SAVED_FLAG = "__phrase_saved__";
 const ACCESSIBILITY_SAVE_SUCCESS = "Preferences enregistrees.";
 
 import { useTranslation } from "../i18n/useTranslation";
-import { buildAuthReferralLink, fetchGrowthProfileFields, type GrowthProfileRow } from "../services/referral.service";
 import { ProfileScreenSkeleton } from "../components/skeletons/ProfileScreenSkeleton";
 import {
   logPhotoDebug,
@@ -655,8 +654,6 @@ export default function Profile() {
     profile,
     user?.id,
   ]);
-  const [growth, setGrowth] = useState<GrowthProfileRow | null>(null);
-  const [growthLinkCopied, setGrowthLinkCopied] = useState(false);
   const [needsAdaptedActivities, setNeedsAdaptedActivities] = useState(false);
   const [prefOpenToStandard, setPrefOpenToStandard] = useState(true);
   const [prefOpenToAdapted, setPrefOpenToAdapted] = useState(true);
@@ -810,11 +807,6 @@ export default function Profile() {
 
   // Disabled temporarily: active meeting mode caused profile reload loop
   // (meetup mode tick interval + is_active_mode Supabase sync + refetch removed)
-
-  useEffect(() => {
-    if (!user?.id) return;
-    void fetchGrowthProfileFields(user.id).then(setGrowth);
-  }, [user?.id]);
 
   async function handleLogout() {
     if (isSigningOut) return;
@@ -1960,89 +1952,6 @@ export default function Profile() {
               </p>
             ) : null}
           </div>
-
-          {growth?.referral_code ? (
-            <div
-              id="growth_invite"
-              style={{
-                background: APP_CARD,
-                borderRadius: "20px",
-                padding: "20px 24px",
-                boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
-                marginBottom: "20px",
-                border: `1px solid ${APP_BORDER}`,
-              }}
-            >
-              <h2
-                style={{
-                  margin: "0 0 6px 0",
-                  fontSize: "16px",
-                  fontWeight: 600,
-                  color: APP_TEXT,
-                }}
-              >
-                {t("growth_invite_title")}
-              </h2>
-              <p
-                style={{
-                  margin: "0 0 14px 0",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                  color: APP_TEXT_MUTED,
-                  lineHeight: 1.45,
-                }}
-              >
-                {t("growth_invite_sub")}
-              </p>
-              <p style={{ margin: "0 0 4px 0", fontSize: "12px", fontWeight: 600, color: APP_TEXT_MUTED }}>
-                {t("growth_your_code")}
-              </p>
-              <p
-                style={{
-                  margin: "0 0 12px 0",
-                  fontSize: "20px",
-                  fontWeight: 700,
-                  letterSpacing: "0.12em",
-                  color: APP_TEXT,
-                  fontFamily: "ui-monospace, monospace",
-                }}
-              >
-                {growth.referral_code}
-              </p>
-              {typeof growth.rewind_credits === "number" ? (
-                <p style={{ margin: "0 0 12px 0", fontSize: "13px", color: APP_TEXT_MUTED }}>
-                  {t("growth_rewinds")}: {growth.rewind_credits}
-                </p>
-              ) : null}
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!growth.referral_code) return;
-                  const link = buildAuthReferralLink(growth.referral_code);
-                  try {
-                    await navigator.clipboard.writeText(link);
-                    setGrowthLinkCopied(true);
-                    window.setTimeout(() => setGrowthLinkCopied(false), 2000);
-                  } catch {
-                    setGrowthLinkCopied(false);
-                  }
-                }}
-                style={{
-                  width: "100%",
-                  padding: "10px 14px",
-                  borderRadius: "12px",
-                  border: "none",
-                  background: growthLinkCopied ? CTA_DISABLED_BG : BRAND_BG,
-                  color: TEXT_ON_BRAND,
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {growthLinkCopied ? t("rl_session_link_copied") : t("growth_copy_link")}
-              </button>
-            </div>
-          ) : null}
 
           <div
             style={{

@@ -18,8 +18,6 @@ import { createConversationProposal } from "../services/activityProposals.servic
 import { toSupabaseScheduledAtIso } from "../lib/activitySchedule";
 import { useTranslation } from "../i18n/useTranslation";
 import { useProfilePhotoSignedUrl } from "../hooks/useProfilePhotoSignedUrl";
-import ReferralModal from "../components/referral/ReferralModal";
-import { getOrCreateReferralCode, getReferralVariant } from "../lib/referral";
 import { MatchActivitySuggestionCard } from "../components/MatchActivitySuggestionCard";
 import {
   getActivitySuggestion,
@@ -110,24 +108,6 @@ export default function Match() {
 
   const showActivitySuggestionCard =
     Boolean(sharedSportLabel) && !activeProposalStatus && !suggestionDismissed;
-  const [referralModalOpen, setReferralModalOpen] = useState(false);
-  const [referralCodeMatch, setReferralCodeMatch] = useState<string | null>(null);
-  const matchReferralVariant = useMemo(
-    () => (user?.id ? getReferralVariant(user.id) : "A"),
-    [user?.id],
-  );
-
-  useEffect(() => {
-    if (!user?.id) return;
-    let cancelled = false;
-    void getOrCreateReferralCode(user.id, profile?.first_name ?? null).then((c) => {
-      if (!cancelled) setReferralCodeMatch(c);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id, profile?.first_name]);
-
   useEffect(() => {
     if (conversationId) touchMatchOpenedAt(conversationId);
   }, [conversationId]);
@@ -311,17 +291,16 @@ export default function Match() {
             </button>
           </div>
           <div className="mt-5 rounded-2xl border border-[#FF1E2D]/25 bg-[#0f0f14]/80 px-4 py-4 text-left ring-1 ring-white/[0.04]">
-            <p className="text-[14px] font-bold text-app-text">🔥 Bon début...</p>
+            <p className="text-[14px] font-bold text-app-text">{t("growth_invite_title")}</p>
             <p className="mt-1.5 text-[13px] leading-relaxed text-app-muted">
-              Fais venir quelqu’un et multiplie tes chances de match
+              {t("growth_invite_sub")}
             </p>
-            <p className="mt-2 text-[12px] font-semibold text-[#FF1E2D]">Boost offert pour vous deux</p>
             <button
               type="button"
-              onClick={() => setReferralModalOpen(true)}
+              onClick={() => navigate("/invite")}
               className="mt-3 w-full rounded-xl border border-app-border bg-app-card py-2.5 text-[14px] font-bold text-app-text transition hover:bg-app-border"
             >
-              Accélérer mes matchs
+              {t("invite_friend_header")}
             </button>
           </div>
           {!isPublicBetaFreeMode() ? (
@@ -351,12 +330,6 @@ export default function Match() {
         }}
       />
 
-      <ReferralModal
-        open={referralModalOpen}
-        onClose={() => setReferralModalOpen(false)}
-        referralCode={referralCodeMatch}
-        variant={matchReferralVariant}
-      />
     </div>
   );
 }

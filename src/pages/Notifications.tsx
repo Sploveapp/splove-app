@@ -5,6 +5,7 @@ import sploveMark from "../assets/welcome/splove-mark.png";
 import { NotificationListItem } from "../components/notifications/NotificationListItem";
 import { dispatchInAppNotificationsRefresh } from "../constants";
 import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
+import { isReferralRewardNotificationKind } from "../constants/bellNotificationKinds";
 import { formatRelativeTime } from "../lib/formatRelativeTime";
 import {
   getPushRegistrationSummary,
@@ -285,7 +286,10 @@ export default function NotificationsPage() {
         actorName: payload.actor_name,
       });
     }
-    const navigationState = { returnTo: "/notifications" };
+    const navigationState = {
+      returnTo: "/notifications",
+      ...(isReferralRewardNotificationKind(row.kind) ? { sploveHighlightFeature: "undo_swipe_return" } : {}),
+    };
     if (route.includes("?")) {
       const [path, query] = route.split("?");
       navigate({ pathname: path, search: `?${query}` }, { state: navigationState });

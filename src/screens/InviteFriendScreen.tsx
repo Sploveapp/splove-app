@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import {
@@ -12,19 +12,13 @@ import {
   TEXT_ON_BRAND,
 } from "../constants/theme";
 import { useTranslation } from "../i18n/useTranslation";
-import {
-  buildPublicSploveInviteLink,
-  buildStableReferralCodeFromUserId,
-  countReferralsAsReferrer,
-  fetchGrowthProfileFields,
-  tryPersistProfileReferralCode,
-} from "../services/referral.service";
+import { buildPublicSploveInviteLink, getMyReferralStatus, type ReferralStatus } from "../services/referral.service";
 
 function isAbortError(err: unknown): boolean {
   return typeof err === "object" && err !== null && "name" in err && (err as { name: string }).name === "AbortError";
 }
 
-async function shareOrCopy(inviteUrl: string, title: string, text: string): Promise<"shared" | "copied" | "abort"> {
+async function shareOrCopy(inviteUrl: string, title: string, text: string): Promise<"shared" | "copied" | "abort" | "failed"> {
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     const data: ShareData = { title, text, url: inviteUrl };
     try {
@@ -45,18 +39,20 @@ async function shareOrCopy(inviteUrl: string, title: string, text: string): Prom
   } catch {
     /* fallback below */
   }
-  return "abort";
+  return "failed";
 }
 
 export default function InviteFriendScreen() {
   const { t, language } = useTranslation();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [referralCode, setReferralCode] = useState<string | null>(null);
-  const [inviteCount, setInviteCount] = useState(0);
+  const [loaded, setLoaded] = useState<{ userId: string; status: ReferralStatus | null } | null>(null);
+  const [reload, setReload] = useState(0);
+  const status = loaded?.userId === user?.id ? loaded?.status ?? null : null;
+  const referralCode = status?.code ?? null;
   const [loading, setLoading] = useState(true);
   const [ctaBusy, setCtaBusy] = useState(false);
-  const [flash, setFlash] = useState<"link_copied" | "code_copied" | null>(null);
+  const [flash, setFlash] = useState<"link_copied" | "copy_failed" | null>(null);
 
   const inviteUrl = useMemo(
     () => (referralCode ? buildPublicSploveInviteLink(referralCode) : ""),
@@ -66,39 +62,27 @@ export default function InviteFriendScreen() {
   const shareSnippet = useMemo(() => {
     if (!inviteUrl) return "";
     return language === "en"
-      ? `Join me on SPLove — sport meetups: ${inviteUrl}`
-      : `Rejoins-moi sur SPLove — rencontres sportives : ${inviteUrl}`;
+      ? "Join me on SPLove — sport meetups!"
+      : "Rejoins-moi sur SPLove — rencontres sportives !";
   }, [inviteUrl, language]);
 
-  const load = useCallback(async () => {
-    if (!user?.id) {
-      setReferralCode(null);
+  useEffect(() => {
+    let cancelled = false;
+    const userId = user?.id;
+    setLoaded(null);
+    if (!userId) {
       setLoading(false);
       return;
     }
     setLoading(true);
-    try {
-      const [growth, count] = await Promise.all([
-        fetchGrowthProfileFields(user.id),
-        countReferralsAsReferrer(user.id),
-      ]);
-      setInviteCount(count);
-      const fromDb = growth?.referral_code?.trim() ? growth.referral_code.trim().toUpperCase() : null;
-      if (fromDb) {
-        setReferralCode(fromDb);
-      } else {
-        const generated = buildStableReferralCodeFromUserId(user.id);
-        setReferralCode(generated);
-        void tryPersistProfileReferralCode(user.id, generated);
+    void getMyReferralStatus(userId).then((nextStatus) => {
+      if (!cancelled) {
+        setLoaded({ userId, status: nextStatus });
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    });
+    return () => { cancelled = true; };
+  }, [user?.id, reload]);
 
   useEffect(() => {
     if (!flash) return;
@@ -112,6 +96,7 @@ export default function InviteFriendScreen() {
     try {
       const outcome = await shareOrCopy(inviteUrl, "SPLove", shareSnippet);
       if (outcome === "copied") setFlash("link_copied");
+      if (outcome === "failed") setFlash("copy_failed");
     } finally {
       setCtaBusy(false);
     }
@@ -119,12 +104,12 @@ export default function InviteFriendScreen() {
 
   function openWhatsApp() {
     if (!shareSnippet) return;
-    window.open(`https://wa.me/?text=${encodeURIComponent(shareSnippet)}`, "_blank", "noopener,noreferrer");
+    window.open(`https://wa.me/?text=${encodeURIComponent(shareSnippet + "\n" + inviteUrl)}`, "_blank", "noopener,noreferrer");
   }
 
   function openSms() {
     if (!shareSnippet) return;
-    window.location.href = `sms:?body=${encodeURIComponent(shareSnippet)}`;
+    window.location.href = `sms:?body=${encodeURIComponent(shareSnippet + "\n" + inviteUrl)}`;
   }
 
   async function copyOnly() {
@@ -133,17 +118,7 @@ export default function InviteFriendScreen() {
       await navigator.clipboard.writeText(inviteUrl);
       setFlash("link_copied");
     } catch {
-      /* ignore */
-    }
-  }
-
-  async function copyReferralCode() {
-    if (!referralCode) return;
-    try {
-      await navigator.clipboard.writeText(referralCode);
-      setFlash("code_copied");
-    } catch {
-      /* ignore */
+      setFlash("copy_failed");
     }
   }
 
@@ -248,23 +223,12 @@ export default function InviteFriendScreen() {
                 >
                   {referralCode}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void copyReferralCode()}
-                  style={{
-                    ...secondaryBtn,
-                    width: "auto",
-                    padding: "10px 14px",
-                    fontSize: "13px",
-                  }}
-                >
-                  {t("invite_friend_copy_code")}
-                </button>
+
               </div>
             </div>
 
             <p style={{ margin: "0 0 10px 0", fontSize: "13px", fontWeight: 600, color: APP_TEXT }}>
-              {t("invite_friend_invited_count", { n: inviteCount })}
+              {t("invite_friend_invited_count", { n: status?.successfulReferrals ?? 0 })}
             </p>
 
             <div
@@ -276,29 +240,35 @@ export default function InviteFriendScreen() {
                 border: `1px solid ${APP_BORDER}`,
               }}
             >
-              <ul
-                style={{
-                  margin: 0,
-                  padding: 0,
-                  listStyle: "none",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "12px",
-                }}
-              >
-                <li style={{ fontSize: "15px", fontWeight: 600, color: APP_TEXT }}>
-                  {t("invite_friend_reward_boosts")}
-                </li>
-                <li style={{ fontSize: "15px", fontWeight: 600, color: APP_TEXT }}>
-                  {t("invite_friend_reward_returns")}
-                </li>
-                <li style={{ fontSize: "15px", fontWeight: 600, color: APP_TEXT }}>
-                  {t("invite_friend_reward_second_chance")}
-                </li>
-                <li style={{ fontSize: "15px", fontWeight: 600, color: APP_TEXT }}>
-                  {t("invite_friend_reward_beta")}
-                </li>
-              </ul>
+              <p style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: APP_TEXT }}>
+                {t(status?.rewardReceived ? "invite_friend_reward_received" : "invite_friend_reward_returns")}
+              </p>
+              <p style={{ margin: "8px 0 0", color: APP_TEXT_MUTED, fontSize: "14px", lineHeight: 1.5 }}>
+                {t(status?.rewardReceived ? (status.refereeRewardReceived === null ? "invite_friend_reward_received_detail_legacy" : "invite_friend_reward_received_detail") :
+                  status?.refereeRewardReceived === null ? "invite_friend_bonus_footer_legacy" : "invite_friend_bonus_footer")}
+              </p>
+              {status?.refereeRewardReceived != null ? (
+                <div style={{ borderTop: `1px solid ${APP_BORDER}`, paddingTop: "14px", marginTop: "14px" }}>
+                  <p style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: APP_TEXT }}>
+                    {t("invite_friend_referee_reward_title")}
+                  </p>
+                  <p style={{ margin: "6px 0 0", color: APP_TEXT_MUTED, fontSize: "14px", lineHeight: 1.5 }}>
+                    {t(status.refereeRewardReceived ? "invite_friend_referee_reward_received" : "invite_friend_referee_reward_not_received")}
+                  </p>
+                  <p style={{ margin: "8px 0 0", color: APP_TEXT_MUTED, fontSize: "13px", lineHeight: 1.5 }}>
+                    {t("invite_friend_two_role_limit")}
+                  </p>
+                </div>
+              ) : null}
+              {status?.rewardReceived || status?.refereeRewardReceived ? (
+                <button
+                  type="button"
+                  onClick={() => navigate("/splove-plus", { state: { sploveHighlightFeature: "undo_swipe_return" } })}
+                  style={{ ...secondaryBtn, width: "100%", marginTop: "14px" }}
+                >
+                  {t("invite_friend_view_returns")}
+                </button>
+              ) : null}
             </div>
 
             <button
@@ -333,45 +303,25 @@ export default function InviteFriendScreen() {
               </button>
             </div>
 
-            {flash === "link_copied" ? (
-              <p
-                style={{
-                  margin: "-12px 0 18px 0",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  color: "rgb(52 211 153)",
-                }}
-              >
-                {t("rl_session_link_copied")}
-              </p>
-            ) : flash === "code_copied" ? (
-              <p
-                style={{
-                  margin: "-12px 0 18px 0",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  color: "rgb(52 211 153)",
-                }}
-              >
-                {t("invite_friend_code_copied")}
+            <label style={{ display: "block", color: APP_TEXT_MUTED, fontSize: "13px" }}>
+              {t("growth_copy_link")}
+              <input readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()}
+                style={{ display: "block", width: "100%", boxSizing: "border-box", padding: "10px", marginTop: "6px",
+                  borderRadius: "10px", border: `1px solid ${APP_BORDER}`, background: APP_CARD, color: APP_TEXT }} />
+            </label>
+            {flash ? (
+              <p role="status" style={{ fontSize: "13px", color: APP_TEXT_MUTED }}>
+                {t(flash === "link_copied" ? "rl_session_link_copied" : "invite_friend_copy_failed")}
               </p>
             ) : null}
-
-            <p
-              style={{
-                margin: 0,
-                fontSize: "13px",
-                fontWeight: 500,
-                color: APP_TEXT_MUTED,
-                lineHeight: 1.5,
-                textAlign: "center",
-              }}
-            >
-              {t("invite_friend_bonus_footer")}
-            </p>
           </>
         ) : (
-          <p style={{ margin: 0, fontSize: "14px", color: APP_TEXT_MUTED }}>{t("invite_friend_error_no_code")}</p>
+          <>
+            <p style={{ margin: "0 0 14px", fontSize: "14px", color: APP_TEXT_MUTED }}>{t("invite_friend_error_no_code")}</p>
+            <button type="button" onClick={() => setReload((n) => n + 1)} style={secondaryBtn}>
+              {t("invite_friend_retry")}
+            </button>
+          </>
         )}
       </main>
     </div>

@@ -1,4 +1,14 @@
-/** Centre cloche : likes, Play, matchs, 1er message, activités. */
+/** Each granted lifetime referral role has its own bell event. */
+export const REFERRAL_REWARD_NOTIFICATION_KINDS = [
+  "referral_sponsor_reward",
+  "referral_referee_reward",
+] as const;
+
+export function isReferralRewardNotificationKind(kind: string): kind is typeof REFERRAL_REWARD_NOTIFICATION_KINDS[number] {
+  return (REFERRAL_REWARD_NOTIFICATION_KINDS as readonly string[]).includes(kind);
+}
+
+/** Centre cloche : likes, Play, matchs, 1er message, activités, cadeaux de parrainage. */
 export const BELL_NOTIFICATION_KINDS = [
   "new_like",
   "play_sent",
@@ -9,6 +19,7 @@ export const BELL_NOTIFICATION_KINDS = [
   "activity_accepted",
   "activity_counter",
   "meetup_confirmed",
+  ...REFERRAL_REWARD_NOTIFICATION_KINDS,
 ] as const;
 
 /** Kinds cloche hors messages — évite le double comptage avec unreadMessagesCount. */

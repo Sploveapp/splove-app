@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BELL_NOTIFICATION_KINDS } from "../services/inAppNotifications.service";
+import { BELL_NOTIFICATION_KINDS, BELL_SOCIAL_NOTIFICATION_KINDS, REFERRAL_REWARD_NOTIFICATION_KINDS } from "../constants/bellNotificationKinds";
 import {
   isBellCenterNotificationRow,
   presentNotification,
   sortNotifications,
 } from "./sploveNotifications";
 import type { InAppNotificationRow } from "../services/inAppNotifications.service";
+import { translate } from "../i18n";
 
 const t = (key: string, vars?: Record<string, string | number>) => {
   const fr: Record<string, string> = {
@@ -149,4 +150,29 @@ describe("sortNotifications", () => {
     ]);
     expect(sorted.map((r) => r.id)).toEqual(["new", "old"]);
   });
+});
+
+describe("referral rewards in the bell", () => {
+  for (const kind of REFERRAL_REWARD_NOTIFICATION_KINDS) {
+    it(`includes ${kind} in both the notification list and the unread badge`, () => {
+      expect(isBellCenterNotificationRow({ kind })).toBe(true);
+      expect(BELL_SOCIAL_NOTIFICATION_KINDS).toContain(kind);
+    });
+    it(`renders ${kind} as a gift and always opens the Return page`, () => {
+      for (const lang of ["fr", "en"] as const) {
+        const presentation = presentNotification(
+          row({ id: kind, kind, payload: { route: "/other", actor_id: "bad", actor_avatar: "bad" } }),
+          (key, vars) => translate(lang, key, vars),
+        );
+        expect(presentation.emoji).toBe("🎁");
+        expect(presentation.omitLineEmoji).toBe(true);
+        expect(presentation.route).toBe("/splove-plus");
+        expect(presentation.actorId).toBeNull();
+        expect(presentation.actorAvatarUrl).toBeNull();
+        expect(presentation.line).toBe(translate(lang, `in_app_notif.${kind}.title`));
+        expect(presentation.line).not.toContain("in_app_notif.");
+        expect(presentation.subtitle).toContain("SPLove+");
+      }
+    });
+  }
 });

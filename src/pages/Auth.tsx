@@ -21,7 +21,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { APP_BG, APP_TEXT_MUTED, BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import { IconEye, IconEyeOff } from "../components/ui/Icon";
 import { useTranslation } from "../i18n/useTranslation";
-import { stashPendingReferralCodeFromSearch } from "../services/referral.service";
+import { stashPendingReferralCodeFromSearch, readReferralCodeForSignUp, bindReferralCodeToSignup } from "../services/referral.service";
 import { clearOnboardingUiLocalCache } from "../lib/onboardingUiLocalCache";
 import { resolveBootRoute } from "../lib/bootRouteDecision";
 import { isPasswordRecoveryFlowActive } from "../lib/passwordRecoveryDeepLink";
@@ -487,10 +487,15 @@ export default function Auth() {
     setLoading(true);
     try {
       if (isSignUp) {
-        const { data: signUpData, error } = await supabase.auth.signUp({ email, password });
+        const referralCode = readReferralCodeForSignUp();
+        const { data: signUpData, error } = await supabase.auth.signUp({
+          email, password,
+          ...(referralCode ? { options: { data: { splove_referral_code: referralCode } } } : {}),
+        });
         if (error) throw error;
         const authUserId = signUpData.user?.id;
         if (authUserId) {
+          bindReferralCodeToSignup(authUserId, referralCode);
           await ensureProfileRowForAuthUserId(authUserId);
         }
         setMessage({ type: "success", text: t("auth_signup_success") });

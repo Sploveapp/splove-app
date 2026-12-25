@@ -1,7 +1,5 @@
-import {
-  BELL_NOTIFICATION_KINDS,
-  type InAppNotificationRow,
-} from "../services/inAppNotifications.service";
+import { BELL_NOTIFICATION_KINDS, isReferralRewardNotificationKind } from "../constants/bellNotificationKinds";
+import type { InAppNotificationRow } from "../services/inAppNotifications.service";
 import {
   formatLockedPlaySentNotificationLine,
   formatPlaySentNotificationLine,
@@ -84,6 +82,8 @@ export function resolveNotificationRoute(
   kind: string,
   payload: SploveNotificationPayload,
 ): string {
+  // A gift always opens the existing Return option, never a payload-controlled route.
+  if (isReferralRewardNotificationKind(kind)) return "/splove-plus";
   if (payload.route) {
     const base = payload.route.startsWith("/") ? payload.route : `/${payload.route}`;
     if ((kind === "new_like" || kind === "play_sent") && payload.actor_id?.trim()) {
@@ -165,6 +165,18 @@ export function presentNotification(
 ): NotificationPresentation {
   const payload = parseNotificationPayload(row.payload);
   const route = resolveNotificationRoute(row.kind, payload);
+  if (isReferralRewardNotificationKind(row.kind)) {
+    return {
+      emoji: "🎁",
+      line: t(`in_app_notif.${row.kind}.title`),
+      subtitle: t("in_app_notif.referral_return_reward.message"),
+      route,
+      isSocial: false,
+      actorId: null,
+      actorAvatarUrl: null,
+      omitLineEmoji: true,
+    };
+  }
   const name = payload.actor_name?.trim() || t("in_app_notif.someone");
   const sport = payload.sport?.trim() || t("activity_default_sport");
   const place =
