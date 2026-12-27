@@ -14,6 +14,8 @@ type GlobalHeaderProps = {
   variant?: "default" | "compact";
   /** Compteur notifications in-app (cloche header). */
   inAppUnreadCount?: number;
+  /** Pendant l’inscription, conserve la marque et la déconnexion, sans navigation. */
+  showAppNavigation?: boolean;
   /** Marqueur debug DOM (diagnostic doublon header onboarding). */
   debugSource?: string;
 };
@@ -25,6 +27,7 @@ type GlobalHeaderProps = {
 export function GlobalHeader({
   variant = "default",
   inAppUnreadCount = 0,
+  showAppNavigation = true,
   debugSource = "GlobalHeader",
 }: GlobalHeaderProps) {
   const { t, language } = useTranslation();
@@ -34,12 +37,13 @@ export function GlobalHeader({
   const compact = variant === "compact";
 
   const showPrimaryNav =
+    showAppNavigation &&
     !compact &&
     (location.pathname === "/discover" || location.pathname === "/splove-plus");
 
   const isDiscover = location.pathname === "/discover";
   const isSplovePlus = location.pathname === "/splove-plus";
-  const logoShortcut = !compact;
+  const logoShortcut = !compact && showAppNavigation;
 
   async function handleLogout() {
     if (isSigningOut) return;
@@ -106,7 +110,9 @@ export function GlobalHeader({
             <div className="flex min-w-0 items-center gap-2.5">{brandMark}</div>
           )}
           <div className="flex shrink-0 items-center gap-1.5">
-            <HeaderNotificationButton unreadCount={inAppUnreadCount} />
+            {showAppNavigation ? (
+              <HeaderNotificationButton unreadCount={inAppUnreadCount} />
+            ) : null}
             <button
               type="button"
               onClick={() => void handleLogout()}

@@ -201,10 +201,10 @@ export function AppLayout() {
   const bottomNavMeasureRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isChatConversation) return;
+    if (!isChatConversation && !isOnboarding) return;
     document.documentElement.style.setProperty(SPLOVE_BOTTOM_NAV_HEIGHT_VAR, "0px");
     document.documentElement.style.setProperty(SPLOVE_BOTTOM_NAV_PILL_HEIGHT_VAR, "0px");
-  }, [isChatConversation]);
+  }, [isChatConversation, isOnboarding]);
 
   useEffect(() => {
     const el = bottomNavMeasureRef.current;
@@ -356,7 +356,8 @@ export function AppLayout() {
   const isMoveLayout =
     matchActiveMove(location.pathname) && !isChatConversation && !legalNoticeHold;
   /** iOS : WebView redimensionnée par Swift VStack — jamais de barre React ni slot duplicate. */
-  const showWebBottomNav = !nativeBottomNav && !legalNoticeHold && !isChatConversation;
+  const showWebBottomNav =
+    !nativeBottomNav && !legalNoticeHold && !isChatConversation && !isOnboarding;
   const shellClassName = [
     "splove-app-shell",
     isMoveLayout ? "splove-app-shell--move-layout" : "",
@@ -405,7 +406,7 @@ export function AppLayout() {
         style={
           {
             background: shellBg,
-            [SPLOVE_BOTTOM_NAV_HEIGHT_VAR]: nativeBottomNav
+            [SPLOVE_BOTTOM_NAV_HEIGHT_VAR]: nativeBottomNav || isOnboarding
               ? "0px"
               : SPLOVE_BOTTOM_NAV_HEIGHT_FALLBACK,
           } as CSSProperties
@@ -425,6 +426,7 @@ export function AppLayout() {
         {!isChatConversation && !isMesRencontres && !legalNoticeHold ? (
           <GlobalHeader
             inAppUnreadCount={headerNotificationCount}
+            showAppNavigation={!isOnboarding}
             debugSource="AppLayout-GlobalHeader"
           />
         ) : null}

@@ -4833,7 +4833,7 @@ export default function Discover() {
             ) : null}
 
             {feedReady && !errorMessage && (profilesCardStack.length === 0 || viewerGeoBlocked) ? (
-              <div className="flex min-h-[min(50dvh,420px)] flex-1 items-center">
+              <div className="flex min-h-[min(50dvh,420px)] flex-1 items-center justify-center">
                 <EmptyDiscoverState
                   variant={
                     viewerGeoBlocked

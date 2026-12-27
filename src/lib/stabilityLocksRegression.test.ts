@@ -88,6 +88,17 @@ describe("stabilityLocks — OAuth routing", () => {
     const appLayout = readSrc("components/AppLayout.tsx");
     expect(appLayout.match(/<GlobalHeader/g)?.length ?? 0).toBe(1);
   });
+
+  it("onboarding : masque la barre d’onglets, la cloche et le raccourci Move", () => {
+    const layout = readSrc("components/AppLayout.tsx");
+    const header = readSrc("components/GlobalHeader.tsx");
+    expect(layout).toMatch(/const showWebBottomNav =\s*!nativeBottomNav && !legalNoticeHold && !isChatConversation && !isOnboarding;/);
+    expect(layout).toContain("showAppNavigation={!isOnboarding}");
+    expect(layout).toContain("nativeBottomNav || isOnboarding");
+    expect(header).toContain("showAppNavigation = true");
+    expect(header).toContain("const logoShortcut = !compact && showAppNavigation;");
+    expect(header).toMatch(/\{showAppNavigation \? \(\s*<HeaderNotificationButton/);
+  });
 });
 
 describe("stabilityLocks — photos profil", () => {
