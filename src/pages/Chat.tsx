@@ -10,6 +10,7 @@ import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import { IconSend } from "../components/ui/Icon";
 import { ChatMeetupPinnedSection } from "../components/chat/ChatMeetupPinnedSection";
 import { ChatMeetupDetailSheet } from "../components/chat/ChatMeetupDetailSheet";
+import { MeetupReschedulePanel } from "../components/chat/MeetupReschedulePanel";
 import { ChatOutingFeedbackSheet } from "../components/chat/ChatOutingFeedbackSheet";
 import {
   findOutingFeedbackEligibleProposal,
@@ -160,7 +161,6 @@ import {
 import {
   finalizeMeetupEngagementPayload,
   stampCleanCancelFromCard,
-  stampModifyFlow,
 } from "../lib/meetupEngagement";
 import { saveMeetupConfirmation } from "../services/meetupConfirmation.service";
 import { useProfilePhotoSignedUrl } from "../hooks/useProfilePhotoSignedUrl";
@@ -432,6 +432,7 @@ export default function Chat() {
   const [windowExpiresAt, setWindowExpiresAt] = useState<number | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [meetupSheetOpen, setMeetupSheetOpen] = useState(false);
+  const [rescheduleProposalId, setRescheduleProposalId] = useState<string | null>(null);
   const [meetupSheetBusy, setMeetupSheetBusy] = useState(false);
   const [outingFeedbackSheetOpen, setOutingFeedbackSheetOpen] = useState(false);
   const [proposalDetail, setProposalDetail] = useState<ProposalRow | null>(null);
@@ -506,6 +507,7 @@ export default function Chat() {
 
   useEffect(() => {
     openedActivityFromNavRef.current = false;
+    setRescheduleProposalId(null);
   }, [conversationId]);
   const chatLoadSeqRef = useRef(0);
   const chatLoadWatchdogRef = useRef<number | null>(null);
@@ -1282,8 +1284,6 @@ export default function Chat() {
   const isActivityAcceptedConfirming = chatActivityPhase === "activity_accepted_confirming";
   const isActivityConfirmed = chatActivityPhase === "activity_confirmed";
 
-  const modifyMeetupOpen = Boolean(effectiveMeetupPayload?.engagement?.modify_flow_open);
-
   /** Créneau affiché dans la carte épinglée (hors fil messages). */
   const slotCardProposal = useMemo(() => {
     if (pairBlocked) return null;
@@ -1715,33 +1715,9 @@ export default function Chat() {
   }
 
   function handleMeetupSheetModify() {
+    if (pairBlocked || !acceptedProposalForRl || !user?.id) return;
     setMeetupSheetOpen(false);
-    if (
-      meetupConfirmed &&
-      effectiveMeetupPayload &&
-      acceptedProposalForRl &&
-      user?.id &&
-      conversationId
-    ) {
-      void (async () => {
-        setMeetupSheetBusy(true);
-        try {
-          const next = stampModifyFlow(effectiveMeetupPayload);
-          await saveMeetupConfirmation({
-            proposalId: acceptedProposalForRl.id,
-            conversationId,
-            senderId: user.id,
-            payload: finalizeMeetupEngagementPayload(next, user.id, partnerUserId),
-          });
-          await reloadProposals(conversationId);
-          await reloadChatMessages(conversationId);
-        } finally {
-          setMeetupSheetBusy(false);
-        }
-      })();
-      return;
-    }
-    if (acceptedProposalForRl) openModifySlotFlow(acceptedProposalForRl);
+    setRescheduleProposalId(acceptedProposalForRl.id);
   }
 
   function handleMeetupSheetCancel() {
@@ -2509,6 +2485,26 @@ export default function Chat() {
             onCancelProposal={(proposalId) => void respondToProposal(proposalId, "cancelled")}
           />
         ) : null}
+        {!pairBlocked && acceptedProposalForRl && user?.id && conversationId &&
+        effectiveMeetupPayload?.engagement?.phase !== "cancelled_cleanly" &&
+        effectiveMeetupPayload?.engagement?.phase !== "completed" ? (
+          <MeetupReschedulePanel
+            key={acceptedProposalForRl.id + ":" + user.id}
+            proposalId={acceptedProposalForRl.id}
+            currentUserId={user.id}
+            currentSlot={acceptedProposalForRl.selected_slot ?? acceptedProposalForRl.scheduled_at}
+            currentLocation={acceptedProposalForRl.location ?? effectiveMeetupPayload?.location}
+            composerOpen={rescheduleProposalId === acceptedProposalForRl.id}
+            onCloseComposer={() => setRescheduleProposalId(null)}
+            onChanged={async () => {
+              if (proposalTerminalOverrideRef.current?.id === acceptedProposalForRl.id) {
+                proposalTerminalOverrideRef.current = null;
+              }
+              await reloadProposals(conversationId);
+            }}
+            nowMs={nowTick}
+          />
+        ) : null}
         {!pairBlocked && isActivityPending && pendingWithoutResponse ? (
           <div className="mb-3 rounded-2xl border border-app-border/80 bg-app-card px-4 py-3 shadow-sm">
             <p className="text-[12px] leading-snug text-app-muted">
@@ -2545,10 +2541,10 @@ export default function Chat() {
         acceptedProposalForRl &&
         conversationId &&
         user?.id &&
-        (!effectiveMeetupPayload || modifyMeetupOpen) ? (
+        !effectiveMeetupPayload ? (
           <div className="mb-3">
             <MeetingConfirmationPanel
-              key={`${acceptedProposalForRl.id}-${modifyMeetupOpen ? "rev" : "new"}`}
+              key={acceptedProposalForRl.id}
               proposalId={acceptedProposalForRl.id}
               conversationId={conversationId}
               currentUserId={user.id}
@@ -2556,7 +2552,6 @@ export default function Chat() {
               sport={acceptedProposalForRl.sport}
               timeSlot={acceptedProposalForRl.time_slot}
               initialLocation={acceptedProposalForRl.location}
-              meetupDraft={modifyMeetupOpen ? effectiveMeetupPayload ?? null : null}
               language={language}
               onSaved={async () => {
                 await reloadProposals(conversationId);

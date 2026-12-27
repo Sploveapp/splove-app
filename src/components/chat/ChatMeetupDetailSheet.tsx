@@ -43,6 +43,10 @@ export function ChatMeetupDetailSheet({
     proposal.location?.trim() ||
     "";
   const mapsHref = location ? googleMapsSearchUrl(location) : null;
+  const meetupStart = Date.parse(proposal.selected_slot ?? proposal.scheduled_at ?? "");
+  const canModify = meetupStart > Date.now()
+    && meetupPayload?.engagement?.phase !== "cancelled_cleanly"
+    && meetupPayload?.engagement?.phase !== "completed";
 
   return (
     <div
@@ -91,12 +95,12 @@ export function ChatMeetupDetailSheet({
           <div className="mt-3 flex flex-col gap-2">
             <button
               type="button"
-              disabled={actionBusy || Boolean(proposal.offered_slots?.length)}
+              disabled={actionBusy || !canModify}
               onClick={onModify}
               className="w-full rounded-xl py-2.5 text-[13px] font-bold shadow-sm transition hover:opacity-95 disabled:opacity-50"
               style={{ backgroundColor: BRAND_BG, color: TEXT_ON_BRAND }}
             >
-              {t("chat_meetup_modify")}
+              {t("meetup_reschedule_title")}
             </button>
             <button
               type="button"
