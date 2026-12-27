@@ -914,6 +914,8 @@ const en = {
   "in_app_notif.social.activity_accepted": "{{name}} accepted your activity.",
   "in_app_notif.social.activity_counter": "{{name}} suggested another time slot",
   "in_app_notif.social.meetup_confirmed": "Your meetup is confirmed",
+  "in_app_notif.social.meetup_reschedule_accepted": "{{name}} accepted the change to your meetup.",
+  "in_app_notif.social.meetup_reschedule_declined": "{{name}} declined the change. Your original meetup is still confirmed.",
   "in_app_notif.social.activity_reminder": "Your activity with {{name}} is coming up",
 
   "in_app_notif.referral_sponsor_reward.title": "Your first referral is confirmed!",

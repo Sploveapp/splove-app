@@ -11,6 +11,8 @@ export type PushNotificationKind =
   | "activity_counter"
   | "activity_accepted"
   | "meetup_confirmed"
+  | "meetup_reschedule_accepted"
+  | "meetup_reschedule_declined"
   | "ghost_ending";
 
 const PUSH_KINDS = new Set<string>([
@@ -23,6 +25,8 @@ const PUSH_KINDS = new Set<string>([
   "activity_counter",
   "activity_accepted",
   "meetup_confirmed",
+  "meetup_reschedule_accepted",
+  "meetup_reschedule_declined",
   "ghost_ending",
 ]);
 
@@ -93,7 +97,9 @@ export function shouldSuppressForegroundPush(
     (payload.kind === "message" ||
       payload.kind === "activity_proposed" ||
       payload.kind === "activity_counter" ||
-      payload.kind === "activity_accepted") &&
+      payload.kind === "activity_accepted" ||
+      payload.kind === "meetup_reschedule_accepted" ||
+      payload.kind === "meetup_reschedule_declined") &&
     payload.conversationId
   ) {
     if (path === `/chat/${payload.conversationId}` || path.startsWith(`/chat/${payload.conversationId}/`)) {
@@ -145,6 +151,8 @@ export function resolvePushRoute(payload: PushNotificationPayload): string | nul
     case "message":
     case "activity_proposed":
     case "activity_counter":
+    case "meetup_reschedule_accepted":
+    case "meetup_reschedule_declined":
     case "activity_accepted":
       return payload.conversationId ? `/chat/${payload.conversationId}` : "/messages";
     case "match":

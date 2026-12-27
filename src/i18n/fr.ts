@@ -925,6 +925,8 @@ const fr = {
   "in_app_notif.social.activity_accepted": "{{name}} a accepté votre activité.",
   "in_app_notif.social.activity_counter": "{{name}} propose un autre créneau",
   "in_app_notif.social.meetup_confirmed": "Votre rendez-vous est confirmé",
+  "in_app_notif.social.meetup_reschedule_accepted": "{{name}} a accepté la modification de votre rendez-vous.",
+  "in_app_notif.social.meetup_reschedule_declined": "{{name}} a refusé la modification. Votre rendez-vous initial est maintenu.",
   "in_app_notif.social.activity_reminder": "Votre activité avec {{name}} approche",
 
   "in_app_notif.referral_sponsor_reward.title": "Ton premier parrainage est validé !",

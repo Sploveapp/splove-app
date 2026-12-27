@@ -12,6 +12,8 @@ type PushKind =
   | "activity_counter"
   | "activity_accepted"
   | "meetup_confirmed"
+  | "meetup_reschedule_accepted"
+  | "meetup_reschedule_declined"
   | "ghost_ending";
 
 type PushEnvironment = "development" | "staging" | "production";
@@ -140,6 +142,16 @@ function buildPushCopy(
         title: "SPLove",
         body: `${name} a accepté ton activité 🎯`,
       };
+    case "meetup_reschedule_accepted":
+      return {
+        title: "SPLove",
+        body: `${name} a accepté la modification de votre rendez-vous ✅`,
+      };
+    case "meetup_reschedule_declined":
+      return {
+        title: "SPLove",
+        body: `${name} a refusé la modification. Le rendez-vous initial reste confirmé.`,
+      };
     case "meetup_confirmed":
       return {
         title: "SPLove",
@@ -168,6 +180,8 @@ const VALID_KINDS = new Set<string>([
   "activity_counter",
   "activity_accepted",
   "meetup_confirmed",
+  "meetup_reschedule_accepted",
+  "meetup_reschedule_declined",
   "ghost_ending",
 ]);
 
@@ -239,7 +253,9 @@ function shouldSkipForPresence(
     (kind === "message" ||
       kind === "activity_proposed" ||
       kind === "activity_counter" ||
-      kind === "activity_accepted") &&
+      kind === "activity_accepted" ||
+      kind === "meetup_reschedule_accepted" ||
+      kind === "meetup_reschedule_declined") &&
     conversationId &&
     row.active_conversation_id === conversationId
   ) {

@@ -2453,7 +2453,12 @@ export default function Chat() {
         ) : null}
       </header>
 
-      <main ref={chatMainRef} className="splove-chat-shell__main mx-auto w-full min-w-0 max-w-md flex-1 px-4 pt-4">
+      <main ref={chatMainRef} className="splove-chat-shell__main mx-auto w-full min-h-0 min-w-0 max-w-md flex-1 px-4 pt-4">
+        {/* Keep meetup cards reachable even when their combined height exceeds the viewport. */}
+        <div
+          className="min-h-0 min-w-0 shrink overflow-y-auto overscroll-y-contain"
+          style={{ flex: "0 1 auto", maxHeight: "70%" }}
+        >
         {pairBlocked ? (
           <p className="mb-3 rounded-xl border border-app-border bg-app-border/90 px-3 py-2.5 text-sm leading-snug text-app-text">
             {t("chat_blocked_organize")}
@@ -2606,6 +2611,8 @@ export default function Chat() {
             {counterProposalSuccessBanner}
           </div>
         ) : null}
+
+        </div>
 
         <div
           ref={messagesScrollRef}

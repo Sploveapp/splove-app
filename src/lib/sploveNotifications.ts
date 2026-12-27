@@ -34,6 +34,8 @@ const SOCIAL_KINDS = new Set([
   "activity_accepted",
   "activity_counter",
   "meetup_confirmed",
+  "meetup_reschedule_accepted",
+  "meetup_reschedule_declined",
   "activity_reminder",
 ]);
 
@@ -109,6 +111,8 @@ export function resolveNotificationRoute(
       if (payload.conversation_id) return `/chat/${payload.conversation_id}`;
       if (payload.proposal_id) return `/mes-rencontres?tab=to_confirm`;
       return "/mes-rencontres?tab=to_confirm";
+    case "meetup_reschedule_accepted":
+    case "meetup_reschedule_declined":
     case "activity_accepted":
     case "activity_reminder":
       return payload.conversation_id ? `/chat/${payload.conversation_id}` : "/mes-rencontres";
@@ -151,6 +155,8 @@ const KIND_EMOJI: Record<string, string> = {
   activity_accepted: "🎯",
   activity_counter: "🔄",
   meetup_confirmed: "📍",
+  meetup_reschedule_accepted: "✅",
+  meetup_reschedule_declined: "❌",
   activity_reminder: "⏰",
   invite_link_sent_delay: "✉️",
   invite_followup_day1: "👋",

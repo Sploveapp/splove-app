@@ -19,6 +19,8 @@ export const BELL_NOTIFICATION_KINDS = [
   "activity_accepted",
   "activity_counter",
   "meetup_confirmed",
+  "meetup_reschedule_accepted",
+  "meetup_reschedule_declined",
   ...REFERRAL_REWARD_NOTIFICATION_KINDS,
 ] as const;
 
