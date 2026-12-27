@@ -50,7 +50,6 @@ import {
 } from "../lib/messages/activityProposal";
 import { logActivityFlowState } from "../lib/activityFlowDevLog";
 import {
-  createConversationProposal,
   getLatestProposalForConversation,
   listConversationProposals,
 } from "../services/activityProposals.service";
@@ -58,6 +57,7 @@ import {
   acceptActivityProposal,
   cancelActivityProposal,
   createCounterProposal,
+  createPendingActivityProposal,
   declineActivityProposal,
 } from "../lib/messages/activityProposalMutations";
 import {
@@ -1878,16 +1878,23 @@ export default function Chat() {
         }
         setCounterProposalSuccessBanner(t("counter_proposal_success_banner"));
       } else {
-        await createConversationProposal({
+        const res = await createPendingActivityProposal(supabase, {
           conversationId,
-          proposerId: user.id,
-          matchId: chatMatchId,
+          currentUserId: user.id,
           sport: payload.sport,
           timeSlot: timeLabel,
           location: loc,
           note: payload.message.trim() || null,
-          scheduledAt: scheduledAtIso,
+          scheduledAt: scheduledAtIso ?? null,
         });
+        if ("error" in res) {
+          console.warn("[Chat] createPendingActivityProposal failed", res.error);
+          if (res.error.code === "message") {
+            await reloadProposals(conversationId);
+            await reloadChatMessages(conversationId);
+          }
+          throw new Error(res.error.code === "rpc" ? "chat_error_generic" : res.error.message);
+        }
       }
 
       setProposalOutcomeNotice(null);

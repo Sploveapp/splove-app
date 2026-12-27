@@ -31,16 +31,16 @@ export type ActivityProposal = {
   status: ProposalStatus;
   expires_at: string | null;
   responded_at: string | null;
-  reminder_6h_sent: boolean | null;
-  reminder_18h_sent: boolean | null;
-  expired_notified: boolean | null;
+  reminder_6h_sent?: boolean | null;
+  reminder_18h_sent?: boolean | null;
+  expired_notified?: boolean | null;
   created_at: string;
   updated_at: string;
   meetup_confirmation?: unknown | null;
 };
 
 const ACTIVITY_PROPOSAL_SELECT =
-  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, reminder_6h_sent, reminder_18h_sent, expired_notified, created_at, updated_at, meetup_confirmation";
+  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, created_at, updated_at, meetup_confirmation";
 
 function defaultExpiryIso(): string {
   return new Date(Date.now() + ACTIVITY_PROPOSAL_RESPONSE_WINDOW_MS).toISOString();
