@@ -1,6 +1,7 @@
 import { BRAND_BG, TEXT_ON_BRAND } from "../../constants/theme";
 import { sportEmojiHint } from "../../lib/chatActivity";
 import type { ActivityProposalRowLike } from "../../lib/messages/messageTypes";
+import { offeredActivitySlots } from "../../lib/activityProposalSlots";
 import {
   buildProposalRulesContext,
   getActivityProposalStatus,
@@ -130,6 +131,7 @@ export function ActivityProposalBubble({
   const isPinned = presentation === "pinned" || presentation === "premium";
   const isPremium = presentation === "premium";
   const hideActions = isPremium;
+  const offeredSlots = awaitingReply ? offeredActivitySlots(p) : [];
   const scheduleLines = isPinned ? formatProposalScheduleLines(p, dateLocale, t("date_to_confirm")) : null;
   const pinnedBadgeFinal = isPinned
     ? isExpired
@@ -182,7 +184,18 @@ export function ActivityProposalBubble({
           <span aria-hidden>📍 </span>
           {placeLine}
         </p>
-        {isPinned && scheduleLines ? (
+        {offeredSlots.length > 0 ? (
+          isPremium && available.accept ? null : (
+            <div className="mt-2 space-y-1">
+              <p className="text-[11px] font-semibold text-app-muted">{t("activity_offered_slots")}</p>
+              {offeredSlots.map((slot) => (
+                <p key={slot} className="text-[12px] text-app-muted">
+                  🗓 {new Date(slot).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" })}
+                </p>
+              ))}
+            </div>
+          )
+        ) : isPinned && scheduleLines ? (
           <>
             <p className="mt-0.5 text-[12px] leading-snug text-app-muted">
               <span aria-hidden>🗓 </span>
@@ -250,7 +263,7 @@ export function ActivityProposalBubble({
               <button
                 type="button"
                 disabled={btn(available.accept)}
-                onClick={onAccept}
+                onClick={offeredSlots.length > 0 ? onOpenDetail : onAccept}
                 className="min-w-0 flex-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold shadow-sm transition hover:opacity-95 disabled:opacity-50"
                 style={{ backgroundColor: BRAND_BG, color: TEXT_ON_BRAND }}
               >

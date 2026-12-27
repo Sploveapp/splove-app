@@ -46,6 +46,9 @@ export type ActivityProposalRowLike = {
   created_at: string | null;
   status?: string | null;
   scheduled_at?: string | null;
+  offered_slots?: string[] | null;
+  selected_slot?: string | null;
+  slot_timezone?: string | null;
   boost_awarded?: boolean | null;
   supersedes_proposal_id?: string | null;
   responded_by?: string | null;

@@ -91,7 +91,7 @@ export function ChatMeetupDetailSheet({
           <div className="mt-3 flex flex-col gap-2">
             <button
               type="button"
-              disabled={actionBusy}
+              disabled={actionBusy || Boolean(proposal.offered_slots?.length)}
               onClick={onModify}
               className="w-full rounded-xl py-2.5 text-[13px] font-bold shadow-sm transition hover:opacity-95 disabled:opacity-50"
               style={{ backgroundColor: BRAND_BG, color: TEXT_ON_BRAND }}

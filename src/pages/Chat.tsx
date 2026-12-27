@@ -22,6 +22,8 @@ import { CoupFrancBadge } from "../components/coupFranc/CoupFrancBadge";
 import { ChatConfirmedActivityCard } from "../components/chat/ChatConfirmedActivityCard";
 import { MeetingConfirmationPanel } from "../components/MeetingConfirmationPanel";
 import { ProposalComposerModal } from "../components/ProposalComposerModal";
+import { ProposalSlotPicker } from "../components/chat/ProposalSlotPicker";
+import { offeredActivitySlots } from "../lib/activityProposalSlots";
 import { ChatEmojiPicker } from "../components/ChatEmojiPicker";
 import { ChatPostMatchPanel } from "../components/ChatPostMatchPanel";
 import type { ActivityPayload } from "../lib/chatActivity";
@@ -56,7 +58,6 @@ import {
 import {
   acceptActivityProposal,
   cancelActivityProposal,
-  createCounterProposal,
   createPendingActivityProposal,
   declineActivityProposal,
 } from "../lib/messages/activityProposalMutations";
@@ -203,6 +204,9 @@ type ProposalRow = {
   updated_at: string;
   status?: ProposalStatus | string | null;
   scheduled_at?: string | null;
+  offered_slots?: string[] | null;
+  selected_slot?: string | null;
+  slot_timezone?: string | null;
   expires_at?: string | null;
   responded_by?: string | null;
   responded_at?: string | null;
@@ -1858,44 +1862,27 @@ export default function Chat() {
       source: "Chat.sendActivity",
     });
     try {
-      if (replaceProposalId) {
-        if (import.meta.env.DEV) {
-          console.log("[Chat] sendActivity counter via RPC", { replaceProposalId });
+      const res = await createPendingActivityProposal(supabase, {
+        conversationId,
+        currentUserId: user.id,
+        sport: payload.sport,
+        timeSlot: timeLabel,
+        location: loc,
+        note: payload.message.trim() || null,
+        scheduledAt: scheduledAtIso ?? null,
+        offeredSlots: payload.scheduledSlots ?? [scheduledAtIso],
+        slotTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Paris",
+        replaceProposalId,
+      });
+      if ("error" in res) {
+        console.warn("[Chat] createPendingActivityProposal failed", res.error);
+        if (res.error.code === "message") {
+          await reloadProposals(conversationId);
+          await reloadChatMessages(conversationId);
         }
-        const res = await createCounterProposal(supabase, {
-          replaceProposalId,
-          conversationId,
-          currentUserId: user.id,
-          sport: payload.sport,
-          timeSlot: timeLabel,
-          location: loc,
-          note: payload.message.trim() || null,
-          scheduledAt: scheduledAtForRpc,
-        });
-        if ("error" in res) {
-          console.warn("[Chat] createCounterProposal failed", res.error);
-          throw new Error(res.error.code === "rpc" ? "chat_error_generic" : res.error.message);
-        }
-        setCounterProposalSuccessBanner(t("counter_proposal_success_banner"));
-      } else {
-        const res = await createPendingActivityProposal(supabase, {
-          conversationId,
-          currentUserId: user.id,
-          sport: payload.sport,
-          timeSlot: timeLabel,
-          location: loc,
-          note: payload.message.trim() || null,
-          scheduledAt: scheduledAtIso ?? null,
-        });
-        if ("error" in res) {
-          console.warn("[Chat] createPendingActivityProposal failed", res.error);
-          if (res.error.code === "message") {
-            await reloadProposals(conversationId);
-            await reloadChatMessages(conversationId);
-          }
-          throw new Error(res.error.code === "rpc" ? "chat_error_generic" : res.error.message);
-        }
+        throw new Error(res.error.message);
       }
+      if (replaceProposalId) setCounterProposalSuccessBanner(t("counter_proposal_success_banner"));
 
       setProposalOutcomeNotice(null);
       setModalOpen(false);
@@ -2106,7 +2093,7 @@ export default function Chat() {
     void sendChatMessage();
   }
 
-  async function respondToProposal(proposalId: string, status: "accepted" | "declined" | "cancelled") {
+  async function respondToProposal(proposalId: string, status: "accepted" | "declined" | "cancelled", selectedSlot?: string) {
     if (!user?.id || !conversationId) return;
     if (proposalActionInFlightId !== null) return;
 
@@ -2146,6 +2133,12 @@ export default function Chat() {
       return;
     }
 
+    const slots = status === "accepted" ? offeredActivitySlots(p) : [];
+    if (slots.length && (!selectedSlot || !slots.includes(selectedSlot) || Date.parse(selectedSlot) <= Date.now())) {
+      setMessagePolicyError(t("activity_choose_slot"));
+      return;
+    }
+    const selectingSlot = slots.length > 0;
     const mutationAction: ProposalMutationAction =
       status === "accepted" ? "accept" : status === "declined" ? "decline" : "cancel";
     const respondedAt = new Date().toISOString();
@@ -2162,11 +2155,13 @@ export default function Chat() {
       isSubmitting: true,
       source: "Chat.respondToProposal",
     });
-    setProposals((prev) => prev.map((row) => (row.id === proposalId ? optimistic : row)));
-    if (proposalDetail?.id === proposalId) setProposalDetail(optimistic);
-    if (!isPendingProposalStatus(status)) {
-      proposalTerminalOverrideRef.current = { id: proposalId, row: optimistic };
-      setLatestProposalTop((prev) => (prev?.id === proposalId ? optimistic : prev));
+    if (!selectingSlot) {
+      setProposals((prev) => prev.map((row) => (row.id === proposalId ? optimistic : row)));
+      if (proposalDetail?.id === proposalId) setProposalDetail(optimistic);
+      if (!isPendingProposalStatus(status)) {
+        proposalTerminalOverrideRef.current = { id: proposalId, row: optimistic };
+        setLatestProposalTop((prev) => (prev?.id === proposalId ? optimistic : prev));
+      }
     }
 
     try {
@@ -2176,6 +2171,7 @@ export default function Chat() {
               proposalId,
               conversationId,
               currentUserId: user.id,
+              selectedSlot: selectingSlot ? selectedSlot : undefined,
             })
           : status === "declined"
             ? await declineActivityProposal(supabase, {
@@ -2507,7 +2503,7 @@ export default function Chat() {
             onViewMeetup={() => setMeetupSheetOpen(true)}
             onViewSummary={handleViewSummary}
             onOpenProposalDetail={(proposal) => setProposalDetail(proposal as ProposalRow)}
-            onAcceptProposal={(proposalId) => void respondToProposal(proposalId, "accepted")}
+            onAcceptProposal={(proposalId, slot) => void respondToProposal(proposalId, "accepted", slot)}
             onDeclineProposal={(proposalId) => void respondToProposal(proposalId, "declined")}
             onModifyProposal={(proposal) => openModifySlotFlow(proposal as ProposalRow)}
             onCancelProposal={(proposalId) => void respondToProposal(proposalId, "cancelled")}
@@ -2804,7 +2800,9 @@ export default function Chat() {
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-app-muted">{t("when")}</p>
                 <p className="mt-0.5 text-sm">
-                  {proposalDetail.time_slot?.trim() || t("date_to_confirm")}
+                  {isPendingProposalStatus(proposalDetail.status) && offeredActivitySlots(proposalDetail).length
+                    ? t("activity_offered_slots")
+                    : proposalDetail.time_slot?.trim() || t("date_to_confirm")}
                 </p>
               </div>
               <div>
@@ -2835,7 +2833,13 @@ export default function Chat() {
               {user?.id &&
               (proposalDetailActions?.accept || proposalDetailActions?.decline || proposalDetailActions?.counter) ? (
                 <div className="space-y-2">
-                  {proposalDetailActions.accept ? (
+                  {proposalDetailActions.accept && offeredActivitySlots(proposalDetail).length ? (
+                    <ProposalSlotPicker key={proposalDetail.id}
+                      slots={offeredActivitySlots(proposalDetail)}
+                      busy={proposalActionBusy || pairBlocked}
+                      onConfirm={(slot) => void respondToProposal(proposalDetail.id, "accepted", slot)}
+                    />
+                  ) : proposalDetailActions.accept ? (
                     <button
                       type="button"
                       disabled={proposalActionBusy || pairBlocked}
@@ -2965,6 +2969,7 @@ export default function Chat() {
         }
         initialPlace={counterPrefill?.place}
         suggestedSlots={suggestedSlots}
+        allowMultipleSlots
         onSubmit={async (p) => {
           await sendActivity(p, counterReplaceProposalId);
           setCounterReplaceProposalId(null);

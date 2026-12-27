@@ -28,6 +28,9 @@ export type ActivityProposal = {
   location: string | null;
   note: string | null;
   scheduled_at?: string | null;
+  offered_slots?: string[] | null;
+  selected_slot?: string | null;
+  slot_timezone?: string | null;
   status: ProposalStatus;
   expires_at: string | null;
   responded_at: string | null;
@@ -40,7 +43,7 @@ export type ActivityProposal = {
 };
 
 const ACTIVITY_PROPOSAL_SELECT =
-  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, created_at, updated_at, meetup_confirmation";
+  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, created_at, updated_at, meetup_confirmation, offered_slots, selected_slot, slot_timezone, responded_by, supersedes_proposal_id";
 
 function defaultExpiryIso(): string {
   return new Date(Date.now() + ACTIVITY_PROPOSAL_RESPONSE_WINDOW_MS).toISOString();

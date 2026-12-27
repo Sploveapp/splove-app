@@ -5,7 +5,7 @@
 
 /** Select principal : champs utiles UI + RPC, sans `match_id`. */
 export const ACTIVITY_PROPOSALS_SELECT =
-  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, created_at, updated_at, meetup_confirmation";
+  "id, conversation_id, proposer_id, match_id, sport, time_slot, scheduled_at, location, note, status, expires_at, responded_at, created_at, updated_at, meetup_confirmation, offered_slots, selected_slot, slot_timezone";
 
 /** Si une colonne optionnelle manque sur une vieille base. */
 export const ACTIVITY_PROPOSALS_SELECT_MINIMAL =

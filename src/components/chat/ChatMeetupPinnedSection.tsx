@@ -24,6 +24,8 @@ import {
 } from "../../lib/activityProposalResponseWindow";
 import { isMeetupPast } from "../../lib/chatOutingFeedback";
 import { ProposalCard } from "../ProposalCard";
+import { offeredActivitySlots } from "../../lib/activityProposalSlots";
+import { ProposalSlotPicker } from "./ProposalSlotPicker";
 import { ChatMeetupCountdownBlock } from "./ChatMeetupCountdownBlock";
 import { useTranslation } from "../../i18n/useTranslation";
 
@@ -48,7 +50,7 @@ type Props = {
   onViewMeetup: () => void;
   onViewSummary: () => void;
   onOpenProposalDetail: (proposal: SlotProposal) => void;
-  onAcceptProposal: (proposalId: string) => void;
+  onAcceptProposal: (proposalId: string, selectedSlot?: string) => void;
   onDeclineProposal: (proposalId: string) => void;
   onModifyProposal: (proposal: SlotProposal) => void;
   onCancelProposal: (proposalId: string) => void;
@@ -159,17 +161,17 @@ export function ChatMeetupPinnedSection({
       return { label: t("chat_cta_propose_slot"), onClick: onProposeSlot, variant: "brand" as const };
     }
     if (slotActions?.accept) {
+      if (offeredActivitySlots(slotProposal).length) return null;
       return {
         label: t("chat_slot_accept"),
         onClick: () => onAcceptProposal(slotProposal.id),
         variant: "brand" as const,
       };
     }
-    return {
-      label: t("chat_cta_modify"),
-      onClick: () => onModifyProposal(slotProposal),
-      variant: "outline" as const,
-    };
+    if (slotActions?.cancel) {
+      return { label: t("cancel"), onClick: () => onCancelProposal(slotProposal.id), variant: "outline" as const };
+    }
+    return null;
   }, [
     meetupPast,
     hasAcceptedProposal,
@@ -184,6 +186,7 @@ export function ChatMeetupPinnedSection({
     onProposeSlot,
     onAcceptProposal,
     onModifyProposal,
+    onCancelProposal,
   ]);
 
   if (pairBlocked) return null;
@@ -309,6 +312,22 @@ export function ChatMeetupPinnedSection({
             }
           >
             {primaryAction.label}
+          </button>
+        ) : null}
+
+        {slotActions?.accept && slotProposal && hasActiveSlot && offeredActivitySlots(slotProposal).length > 0 ? (
+          <ProposalSlotPicker
+            key={slotProposal.id}
+            slots={offeredActivitySlots(slotProposal)}
+            busy={proposalActionLocked}
+            onConfirm={(slot) => onAcceptProposal(slotProposal.id, slot)}
+          />
+        ) : null}
+        {slotActions?.counter && slotProposal && hasActiveSlot ? (
+          <button type="button" disabled={proposalActionLocked}
+            onClick={() => onModifyProposal(slotProposal)}
+            className="mt-2 w-full rounded-xl border border-app-border py-2 text-[12px] font-semibold text-app-text">
+            {t("activity_counter_slot")}
           </button>
         ) : null}
 

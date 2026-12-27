@@ -204,15 +204,17 @@ async function patchActivityProposalSourcePayload(
 
 export async function acceptActivityProposal(
   client: SupabaseClient,
-  args: { proposalId: string; conversationId: string; currentUserId: string },
+  args: { proposalId: string; conversationId: string; currentUserId: string; selectedSlot?: string },
 ): Promise<{ data: ActivityProposalRowLike } | { error: ActivityMutationError }> {
-  const { data, error } = await rpcRespondToActivityProposal(
-    client,
-    buildRespondToActivityProposalRpcPayload({
-      proposalId: args.proposalId,
-      action: "accepted",
-    }),
-  );
+  const { data, error } = args.selectedSlot
+    ? await client.rpc("splove_accept_activity_proposal_slot", {
+        p_proposal_id: args.proposalId,
+        p_selected_slot: args.selectedSlot,
+      })
+    : await rpcRespondToActivityProposal(client, buildRespondToActivityProposalRpcPayload({
+        proposalId: args.proposalId,
+        action: "accepted",
+      }));
   if (error) {
     const mapped = activityProposalDbErrorCode(error.message);
     return { error: { code: mapped ? "forbidden" : "rpc", message: mapped ?? error.message ?? "Réponse impossible." } };
@@ -484,9 +486,22 @@ export async function createPendingActivityProposal(
     location: string;
     note: string | null;
     scheduledAt: string | null;
+    offeredSlots?: string[];
+    slotTimezone?: string;
+    replaceProposalId?: string | null;
   },
 ): Promise<{ data: ActivityProposalRowLike } | { error: ActivityMutationError }> {
-  const { data, error } = await client.rpc(
+  const { data, error } = args.offeredSlots
+    ? await client.rpc("splove_create_activity_proposal_slots", {
+        p_conversation_id: args.conversationId,
+        p_sport: args.sport,
+        p_location: args.location,
+        p_note: args.note,
+        p_slots: args.offeredSlots,
+        p_timezone: args.slotTimezone ?? "Europe/Paris",
+        p_replace_proposal_id: args.replaceProposalId ?? null,
+      })
+    : await client.rpc(
     "create_activity_proposal",
     buildCreateActivityProposalRpcArgs({
       conversationId: args.conversationId,
@@ -500,12 +515,23 @@ export async function createPendingActivityProposal(
   if (error) {
     return { error: { code: "rpc", message: error.message ?? "Création impossible." } };
   }
-  const row = data as ActivityProposalRowLike | null;
+  const row = normalizeRpcProposalRow(data);
   if (!row) {
     return { error: { code: "unknown", message: "Impossible de créer la proposition." } };
   }
 
-  const userLine = args.note?.trim() || "";
+  if (args.replaceProposalId) {
+    await syncProposalMessageMetadata(client, args.replaceProposalId);
+    await patchActivityProposalSourcePayload(client, {
+      conversationId: args.conversationId,
+      activityProposalId: args.replaceProposalId,
+      patch: buildUpdatedActivityProposalPayload("reschedule_requested", args.currentUserId, {
+        counterProposal: { sport: args.sport, time: args.timeSlot, location: args.location, note: args.note },
+      }),
+    });
+  }
+
+  const userLine = row.note?.trim() || "";
   const body = userLine.length > 0 ? userLine : "Ça te dit ?";
   const meta = buildMetadataPayloadForInsert({
     sport: args.sport,

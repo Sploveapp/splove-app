@@ -22,6 +22,7 @@ type Props = {
   initialPlace?: string;
   initialScheduledAt?: string;
   suggestedSlots?: string[];
+  allowMultipleSlots?: boolean;
   /** Contre-proposition : retour vers la vue précédente sans envoi ni changement de statut. */
   onBack?: () => void;
   /** Surcharge de la note structurée (i18n). Par défaut : `formatActivityProposalNote` (FR hérité). */
@@ -52,6 +53,7 @@ export function ActivityProposalModal({
   initialPlace,
   initialScheduledAt,
   suggestedSlots = [],
+  allowMultipleSlots = false,
   onBack,
   formatActivityProposalNoteOverride,
 }: Props) {
@@ -64,6 +66,7 @@ export function ActivityProposalModal({
   const [sportOther, setSportOther] = useState("");
   const [place, setPlace] = useState("");
   const [scheduledAtLocal, setScheduledAtLocal] = useState("");
+  const [extraSlots, setExtraSlots] = useState<string[]>([]);
   /** Ligne courte choisie par puce ou saisie — composée dans formatActivityProposalNote. */
   const [noteText, setNoteText] = useState("");
   const [showCustomNote, setShowCustomNote] = useState(false);
@@ -94,6 +97,7 @@ export function ActivityProposalModal({
       const local = new Date(fallback.getTime() - fallback.getTimezoneOffset() * 60_000);
       setScheduledAtLocal(local.toISOString().slice(0, 16));
     }
+    setExtraSlots([]);
     setNoteText("");
     setShowCustomNote(false);
     setError(null);
@@ -129,6 +133,16 @@ export function ActivityProposalModal({
     }
     const scheduledAtIso =
       toSupabaseScheduledAtIso(scheduledAtDate.toISOString()) ?? scheduledAtDate.toISOString();
+    let scheduledSlots: string[] | undefined;
+    if (allowMultipleSlots) {
+      const times = [scheduledAtLocal, ...extraSlots].map((value) => new Date(value).getTime());
+      if (times.length > 3 || times.some((value) => !Number.isFinite(value) || value <= Date.now()) ||
+          new Set(times).size !== times.length) {
+        setError(t("activity_invalid_slots"));
+        return;
+      }
+      scheduledSlots = times.map((value) => new Date(value).toISOString());
+    }
     const pieces = [place.trim(), noteText.trim(), sportOther.trim(), resolvedSport];
     for (const p of pieces) {
       if (p && messageContainsDisallowedContent(p)) {
@@ -149,6 +163,7 @@ export function ActivityProposalModal({
         place: place.trim(),
         message: fullMessage,
         scheduledAt: scheduledAtIso,
+        ...(scheduledSlots ? { scheduledSlots } : {}),
       });
       onClose();
     } catch (err) {
@@ -301,6 +316,33 @@ export function ActivityProposalModal({
               onChange={(e) => setScheduledAtLocal(e.target.value)}
               className="w-full rounded-xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text outline-none focus:ring-2 focus:ring-[#FF1E2D]/25"
             />
+            {allowMultipleSlots ? (
+              <div className="mt-2 space-y-2">
+                {extraSlots.map((slot, index) => (
+                  <div key={index} className="flex items-center gap-2">
+                    <input
+                      type="datetime-local"
+                      aria-label={`${t("activity_modal_label_datetime")} ${index + 2}`}
+                      value={slot}
+                      onChange={(e) => setExtraSlots((previous) =>
+                        previous.map((value, i) => i === index ? e.target.value : value))}
+                      className="min-w-0 flex-1 rounded-xl border border-app-border bg-app-card px-3 py-3 text-base text-app-text"
+                    />
+                    <button type="button" onClick={() =>
+                      setExtraSlots((previous) => previous.filter((_, i) => i !== index))}
+                      className="shrink-0 rounded-lg px-2 py-2 text-sm text-app-muted">
+                      {t("activity_remove_slot")}
+                    </button>
+                  </div>
+                ))}
+                {extraSlots.length < 2 ? (
+                  <button type="button" onClick={() => setExtraSlots((previous) => [...previous, ""])}
+                    className="rounded-xl border border-app-border px-3 py-2 text-sm font-semibold text-app-text">
+                    + {t("activity_add_slot")}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div>

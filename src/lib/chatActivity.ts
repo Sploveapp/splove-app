@@ -19,6 +19,7 @@ export type ActivityPayload = {
   place: string;
   message: string;
   scheduledAt?: string;
+  scheduledSlots?: string[];
 };
 
 /** Côté chat après le match (écran « nouveau match » = page `Match`). */
