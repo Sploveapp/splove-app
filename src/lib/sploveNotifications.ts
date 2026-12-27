@@ -147,7 +147,7 @@ export type PresentNotificationOptions = {
 
 const KIND_EMOJI: Record<string, string> = {
   new_like: "💛",
-  play_sent: "👀",
+  play_sent: "",
   new_match: "❤️",
   new_message: "💬",
   coup_franc_received: "⚽",
@@ -201,7 +201,7 @@ export function presentNotification(
       actorId: payload.actor_id ?? null,
       actorAvatarUrl: payload.actor_avatar?.trim() || null,
       omitLineEmoji: true,
-      useLikeSenderPhoto: maskPlayIntention,
+      useLikeSenderPhoto: true,
     };
   }
 

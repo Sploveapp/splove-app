@@ -25,8 +25,8 @@ const t = (key: string, vars?: Record<string, string | number>) => {
     "splovePlay.training.notifLabel": "Entraînement",
     "splovePlay.match.notifLabel": "Match",
     "splovePlay.victory.notifLabel": "Victoire",
-    "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention 👀",
-    "splovePlay.notif.receivedLineLocked": "{{name}} vous a envoyé une intention.",
+    "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention",
+    "splovePlay.notif.receivedLineLocked": "{{name}} vous a envoyé une intention",
   };
   let out = fr[key] ?? key;
   if (vars) {
@@ -83,13 +83,13 @@ describe("splovePlay", () => {
 
   it("formatPlaySentNotificationLine never exposes the intention type", () => {
     expect(formatPlaySentNotificationLine(t, "Linda")).toBe(
-      "Linda vous a envoyé une intention 👀",
+      "Linda vous a envoyé une intention",
     );
   });
 
   it("formatLockedPlaySentNotificationLine is the first name and a neutral sentence", () => {
     expect(formatLockedPlaySentNotificationLine(t, "Linda")).toBe(
-      "Linda vous a envoyé une intention.",
+      "Linda vous a envoyé une intention",
     );
     expect(formatLockedPlaySentNotificationLine(t, "Linda")).not.toContain("👀");
   });

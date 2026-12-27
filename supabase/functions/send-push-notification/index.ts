@@ -122,9 +122,7 @@ function buildPushCopy(
     case "play_sent": {
       return {
         title: "SPLove",
-        body: ctx.maskPlayIntention
-          ? `${name} vous a envoyé une intention.`
-          : `${name} vous a envoyé une intention 👀`,
+        body: `${name} vous a envoyé une intention`,
       };
     }
     case "activity_proposed":

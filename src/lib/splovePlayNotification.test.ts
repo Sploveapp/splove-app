@@ -7,8 +7,8 @@ import type { InAppNotificationRow } from "../services/inAppNotifications.servic
 const t = (key: string, vars?: Record<string, string | number>) => {
   const fr: Record<string, string> = {
     "in_app_notif.someone": "Quelqu'un",
-    "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention 👀",
-    "splovePlay.notif.receivedLineLocked": "{{name}} vous a envoyé une intention.",
+    "splovePlay.notif.receivedLine": "{{name}} vous a envoyé une intention",
+    "splovePlay.notif.receivedLineLocked": "{{name}} vous a envoyé une intention",
   };
   let out = fr[key] ?? key;
   if (vars) {
@@ -38,12 +38,12 @@ describe("play_sent notification presentation", () => {
     "masque le type %s au destinataire dans la liste",
     (playType) => {
       const row = presentNotification(playSentRow(playType), t);
-      expect(row.emoji).toBe("👀");
-      expect(row.line).toBe("Linda vous a envoyé une intention 👀");
+      expect(row.emoji).toBe("");
+      expect(row.line).toBe("Linda vous a envoyé une intention");
       expect(row.subtitle).toBeNull();
       expect(row.omitLineEmoji).toBe(true);
       expect(row.route).toBe("/likes-you?liker=liker-1");
-      expect(row.useLikeSenderPhoto).toBeFalsy();
+      expect(row.useLikeSenderPhoto).toBe(true);
       expect(playSentVisibleCopyLeaksIntention(`${row.emoji} ${row.line}`)).toBe(false);
     },
   );
@@ -52,7 +52,7 @@ describe("play_sent notification presentation", () => {
     "masque le type %s pour un destinataire sans Play ni SPLove+",
     (playType) => {
       const row = presentNotification(playSentRow(playType), t, { maskPlayIntention: true });
-      expect(row.line).toBe("Linda vous a envoyé une intention.");
+      expect(row.line).toBe("Linda vous a envoyé une intention");
       expect(row.line).not.toContain("👀");
       expect(row.line.toLowerCase()).not.toContain(playType);
       expect(row.subtitle).toBeNull();
@@ -92,16 +92,16 @@ describe("play_sent notification presentation", () => {
       "photos/linda.jpg",
     );
     expect(presentNotification(filled, t, { maskPlayIntention: true }).line).toBe(
-      "Linda vous a envoyé une intention.",
+      "Linda vous a envoyé une intention",
     );
   });
 
   it("n'écrit pas le type d'intention dans le push d'un destinataire non abonné", () => {
     const push = readFileSync("supabase/functions/send-push-notification/index.ts", "utf8");
-    const locked = push.indexOf("vous a envoyé une intention.`");
-    const subscriber = push.indexOf("vous a envoyé une intention 👀");
-    expect(locked).toBeGreaterThan(0);
-    expect(subscriber).toBeGreaterThan(0);
+    const neutralCopy = push.indexOf("vous a envoyé une intention`");
+
+    expect(neutralCopy).toBeGreaterThan(0);
+
     expect(push).toContain("maskPlayIntention");
     expect(push).toContain('kind === "play_sent" ? ""');
     expect(push).toContain('admin.rpc("splove_can_read_received_plays"');
@@ -113,8 +113,9 @@ describe("play_sent notification presentation", () => {
     expect(rightFn).not.toContain("user_entitlements");
     const playCase = push.slice(push.indexOf('case "play_sent"'), push.indexOf('case "activity_proposed"'));
     expect(playCase).not.toContain("playType");
+    expect(playCase).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(playCase).not.toContain("warmup");
     expect(playCase).not.toContain("Échauffement");
-    expect(playSentVisibleCopyLeaksIntention("Linda vous a envoyé une intention.")).toBe(false);
+    expect(playSentVisibleCopyLeaksIntention("Linda vous a envoyé une intention")).toBe(false);
   });
 });

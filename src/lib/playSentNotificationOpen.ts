@@ -1,6 +1,6 @@
 /** Ouverture d’une notif Play : révéler l’intention ou payer, sans exposer le type. */
 
-export const PLAY_SENT_NOTIFICATION_EMOJI = "👀";
+export const PLAY_SENT_NOTIFICATION_EMOJI = "";
 export const PLAY_SENT_FROM_QUERY = "fromPlaySent";
 export const PLAY_UNLOCK_QUERY = "unlockPlayIntent";
 
