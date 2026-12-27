@@ -1,0 +1,24 @@
+--- a/supabase/functions/send-push-notification/index.ts
++++ b/supabase/functions/send-push-notification/index.ts
+@@ -52,10 +52,10 @@
+       };
+     case "play_sent":
+       {
+-        const label = ctx.playType && PLAY_LABELS[ctx.playType] ? PLAY_LABELS[ctx.playType] : "Play";
++        
+         return {
+           title: "SPLove",
+-          body: `${name} t'a envoyé un Play : ${label} ❤️`
++          body: `${name} vous a envoyé une intention ❤️`
+         };
+       }
+     case "activity_proposed":
+@@ -484,7 +484,7 @@
+   const conversationId = body.conversationId?.trim() || null;
+   const actorId = body.actorId?.trim() || body.profileId?.trim() || null;
+   const profileId = body.profileId?.trim() || actorId;
+-  const playType = body.playType?.trim() || null;
++  const playType = kind === "play_sent" ? null : (body.playType?.trim() || null);
+   const proposalId = body.proposalId?.trim() || null;
+   const messagePreview = body.messagePreview?.trim() || null;
+   if (!recipientUserId || !UUID_RE.test(recipientUserId) || !kind || !route || !VALID_KINDS.has(kind)) {
