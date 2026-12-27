@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import sploveMark from "../assets/welcome/splove-mark.png";
 import { NotificationListItem } from "../components/notifications/NotificationListItem";
 import { dispatchInAppNotificationsRefresh } from "../constants";
-import { BRAND_BG, TEXT_ON_BRAND } from "../constants/theme";
 import { isReferralRewardNotificationKind } from "../constants/bellNotificationKinds";
 import { formatRelativeTime } from "../lib/formatRelativeTime";
 import {
@@ -323,34 +322,18 @@ export default function NotificationsPage() {
           </button>
         ) : null}
 
-        {pushPermission !== "unsupported" ? (
-          <section
-            className="mt-4 rounded-2xl border border-app-border bg-app-card/80 px-4 py-3.5"
-            aria-labelledby="push-notif-prompt-title"
+        {pushPermission !== "unsupported" &&
+        pushPermission !== "denied" &&
+        !(pushPermission === "granted" && pushSavedInDb) ? (
+          <button
+            type="button"
+            disabled={pushEnabling}
+            onClick={() => void handleEnablePush()}
+            className="mt-3 self-start text-[13px] font-semibold text-white/80 underline-offset-2 transition hover:text-white hover:underline disabled:opacity-60"
           >
-            <h2 id="push-notif-prompt-title" className="text-sm font-semibold text-app-text">
-              {t("push_notif.enable_title")}
-            </h2>
-            <p className="mt-1 text-[13px] leading-snug text-app-muted">{t("push_notif.enable_body")}</p>
-            {pushPermission === "granted" && pushSavedInDb ? (
-              <p className="mt-3 text-[13px] font-medium text-emerald-400/90">{t("push_notif.enabled_status")}</p>
-            ) : pushPermission === "denied" ? (
-              <p className="mt-3 text-[13px] leading-snug text-app-muted">{t("push_notif.denied_hint")}</p>
-            ) : (
-              <button
-                type="button"
-                disabled={pushEnabling}
-                onClick={() => void handleEnablePush()}
-                className="mt-3 w-full rounded-xl px-4 py-3 text-sm font-semibold transition active:scale-[0.99] disabled:opacity-70"
-                style={{ background: BRAND_BG, color: TEXT_ON_BRAND }}
-              >
-                {pushEnabling ? t("loading") : t("push_notif.enable_button")}
-              </button>
-            )}
-          </section>
-        ) : (
-          <p className="mt-3 text-[12px] leading-snug text-app-muted/80">{t("push_notif.unsupported")}</p>
-        )}
+            {pushEnabling ? t("loading") : t("push_notif.enable_button")}
+          </button>
+        ) : null}
 
         {loading ? (
           <p className="mt-8 text-sm text-app-muted">{t("loading")}</p>

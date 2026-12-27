@@ -25,9 +25,6 @@ const NAV_PILL_BLUR_PX = 5;
 /** Badges compteur : discret en production, rouge réservé à l’onglet actif */
 const BADGE_BG = "rgba(255,59,59,0.16)";
 const BADGE_TEXT = "#FCA5A5";
-/** Badge Messages — même logique visuelle que la cloche header. */
-const NAV_MSG_BADGE_ACCENT = "#E11D2E";
-const NAV_MSG_BADGE_RING = "rgba(12, 12, 16, 0.9)";
 const UNDO_ACCENT = "#C77DFF";
 const UNDO_BADGE_BG = "rgba(199,125,255,0.22)";
 const UNDO_BADGE_TEXT = "#E9D4FF";
@@ -130,7 +127,6 @@ export function SPLoveBottomNav({
             }
             active={isMessages}
             badge={msgBadgeShown ? formatNavMessagesBadge(unreadMessagesCount) : null}
-            navBadge
             icon={(c) => <MessagesIcon color={c} />}
             onActivate={() => navigate("/messages")}
           />
@@ -168,8 +164,6 @@ type BottomItemProps = {
   active: boolean;
   icon: (color: string) => ReactNode;
   badge?: string | null;
-  /** Badge compact ancré sur l’icône (onglet Messages). */
-  navBadge?: boolean;
   indicator?: boolean;
   onActivate: () => void;
 };
@@ -265,7 +259,6 @@ function BottomItem({
   active,
   icon,
   badge = null,
-  navBadge = false,
   indicator = false,
   onActivate,
 }: BottomItemProps) {
@@ -273,43 +266,17 @@ function BottomItem({
   const labelColor = active ? ACTIVE : INACTIVE;
   const badgeNeedsWidePadding = badge != null && badge.length > 1;
 
-  const iconSlot = navBadge ? (
+  const iconSlot = (
     <span
-      className="shrink-0"
+      className="relative inline-flex shrink-0 items-center justify-center"
       style={{
         position: "relative",
         width: ICON_PX,
         height: ICON_PX,
         flexShrink: 0,
         flexGrow: 0,
-        padding: 0,
-        lineHeight: 0,
       }}
     >
-      <span aria-hidden style={{ display: "block", width: ICON_PX, height: ICON_PX, lineHeight: 0 }}>
-        {icon(stroke)}
-      </span>
-      {badge ? (
-        <span
-          className="pointer-events-none absolute flex items-center justify-center rounded-full text-[11px] font-bold leading-none text-white"
-          style={{
-            top: -6,
-            right: -2,
-            minWidth: 18,
-            height: 18,
-            paddingLeft: badgeNeedsWidePadding ? 4 : 0,
-            paddingRight: badgeNeedsWidePadding ? 4 : 0,
-            backgroundColor: NAV_MSG_BADGE_ACCENT,
-            boxShadow: `0 0 0 2px ${NAV_MSG_BADGE_RING}`,
-          }}
-          aria-hidden
-        >
-          {badge}
-        </span>
-      ) : null}
-    </span>
-  ) : (
-    <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center">
       <span aria-hidden>{icon(stroke)}</span>
       {badge ? (
         <span
