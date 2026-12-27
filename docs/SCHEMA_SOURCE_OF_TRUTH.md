@@ -1,7 +1,7 @@
 # Schéma Supabase — source de vérité
 
 > Généré par `npm run schema:check` — ne pas éditer les sections « Inventaire » à la main.
-> Dernière vérification : 2026-12-24
+> Dernière vérification : 2026-12-27
 
 ## Rôle
 
@@ -187,6 +187,17 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 - `172_assign_sealed_photo_owner.sql`
 - `173_grant_moderation_staff_service_select.sql`
 - `174_atomic_manual_reject_reason.sql`
+- `175_optional_photo_moderation.sql`
+- `176_single_referral_return_reward.sql`
+- `177_referral_both_roles_return_reward.sql`
+- `178_restore_missing_feature_entitlement_overload.sql`
+- `179_referral_return_reward_notifications.sql`
+- `180_subscriptions_read_own.sql`
+- `181_likes_identity_compatibility.sql`
+- `182_chat_and_activity_proposal_reconciliation.sql`
+- `183_activity_proposal_multiple_slots.sql`
+- `184_meetup_reschedule_mutual_consent.sql`
+- `185_meetup_reschedule_outcome_notifications.sql`
 
 ## Revue photo humaine (174)
 
@@ -196,7 +207,7 @@ Appliquer **toutes** les migrations dans l'ordre lexicographic :
 
 L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_reason` (3 à 280 caractères) et enregistre dans la même transaction `status`, `decision_reason`, `reviewed_by` et `reviewed_at`. L'exécution reste réservée à `service_role`.
 
-## Tables officielles (56)
+## Tables officielles (61)
 
 | Table | Colonnes | Aperçu |
 | --- | --- | --- |
@@ -205,7 +216,8 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | account_deletion_requests | 9 | alerted_at, created_at, last_error, next_retry_at, status, storage_attempts, storage_removed, updated_at… |
 | activity_availability | 7 | created_at, day_of_week, end_time, id, label, profile_id, start_time |
 | activity_participant_outcomes | 6 | activity_done, activity_proposal_id, created_at, id, participant_id, sentiment |
-| activity_proposals | 21 | boost_awarded, conversation_id, counter_of, created_at, expires_at, id, location, match_id… |
+| activity_proposal_reschedules | 12 | expires_at, id, old_snapshot, proposal_id, requested_at, requested_location, requested_slot, requested_timezone… |
+| activity_proposals | 24 | boost_awarded, conversation_id, counter_of, created_at, expires_at, id, location, match_id… |
 | analytics_events | 7 | created_at, event_name, id, metadata, test_name, user_id, variant |
 | blocks | 4 | blocked_id, blocker_id, created_at, id |
 | commerce_suspensions | 4 | effective_at, feature_key, suspended, updated_at |
@@ -230,6 +242,7 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | messages | 10 | activity_proposal_id, body, conversation_id, created_at, id, message_type, metadata, payload… |
 | moderation_staff | 1 | user_id |
 | notification_play_type_archive | 4 | archived_at, dedupe_key, notification_id, play_type |
+| optional_photo_moderation_heads | 3 | photo_slot, result_id, user_id |
 | photo_moderation_results | 12 | created_at, decision_reason, id, photo_slot, provider, provider_labels, reviewed_at, reviewed_by… |
 | photo_reports | 8 | comment, created_at, id, photo_slot, reason, reported_user_id, reporter_user_id, status |
 | profile_boosts | 5 | created_at, ends_at, id, profile_id, starts_at |
@@ -245,6 +258,9 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | real_life_session_checkins | 12 | activity_proposal_id, attendance_user_a_at, attendance_user_b_at, created_at, feedback_user_a, feedback_user_b, partner_invite_dismissed_a, partner_invite_dismissed_b… |
 | referral_conversions | 5 | created_at, id, referee_id, referral_code, referrer_id |
 | referral_events | 5 | created_at, event_name, id, payload, user_id |
+| referral_referee_return_rewards | 3 | recorded_at, referee_id, source |
+| referral_registration_claims | 6 | closed_at, completed_at, created_at, referee_id, referral_code, referrer_id |
+| referral_return_rewards | 3 | recorded_at, referrer_id, source |
 | reports | 6 | created_at, details, id, reason, reported_id, reporter_id |
 | second_chance_requests | 13 | converted_to_match_at, created_at, id, message, read_at, recipient_id, request_source, responded_at… |
 | splove_apple_consumable_fulfillments | 5 | created_at, original_transaction_id, product_id, transaction_id, user_id |
@@ -280,9 +296,13 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 
 `activity_done`, `activity_proposal_id`, `created_at`, `id`, `participant_id`, `sentiment`
 
+### activity_proposal_reschedules
+
+`expires_at`, `id`, `old_snapshot`, `proposal_id`, `requested_at`, `requested_location`, `requested_slot`, `requested_timezone`, `requester_id`, `responded_at`, `responded_by`, `status`
+
 ### activity_proposals
 
-`boost_awarded`, `conversation_id`, `counter_of`, `created_at`, `expires_at`, `id`, `location`, `match_id`, `meetup_confirmation`, `note`, `place`, `proposed_by`, `proposer_id`, `responded_at`, `responded_by`, `scheduled_at`, `sport`, `status`, `supersedes_proposal_id`, `time_slot`, `updated_at`
+`boost_awarded`, `conversation_id`, `counter_of`, `created_at`, `expires_at`, `id`, `location`, `match_id`, `meetup_confirmation`, `note`, `offered_slots`, `place`, `proposed_by`, `proposer_id`, `responded_at`, `responded_by`, `scheduled_at`, `selected_slot`, `slot_timezone`, `sport`, `status`, `supersedes_proposal_id`, `time_slot`, `updated_at`
 
 ### analytics_events
 
@@ -380,6 +400,10 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 
 `archived_at`, `dedupe_key`, `notification_id`, `play_type`
 
+### optional_photo_moderation_heads
+
+`photo_slot`, `result_id`, `user_id`
+
 ### photo_moderation_results
 
 `created_at`, `decision_reason`, `id`, `photo_slot`, `provider`, `provider_labels`, `reviewed_at`, `reviewed_by`, `risk_score`, `status`, `storage_path`, `user_id`
@@ -440,6 +464,18 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 
 `created_at`, `event_name`, `id`, `payload`, `user_id`
 
+### referral_referee_return_rewards
+
+`recorded_at`, `referee_id`, `source`
+
+### referral_registration_claims
+
+`closed_at`, `completed_at`, `created_at`, `referee_id`, `referral_code`, `referrer_id`
+
+### referral_return_rewards
+
+`recorded_at`, `referrer_id`, `source`
+
 ### reports
 
 `created_at`, `details`, `id`, `reason`, `reported_id`, `reporter_id`
@@ -496,7 +532,7 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | feed_profiles_ranked | view | id, passport_city, available_now_until, profile_completed, birth_date, gender, looking_for, intent, needs_adapted_activities, sport_time, sport_motivation, sport_phrase, is_photo_verified, photo_verification_status, photo_verification_provider, photo_verification_session_id, photo_verification_updated_at, main_photo_url, fullbody_url, portrait_url, avatar_url, created_at, pref_open_to_standard_activity, pref_open_to_adapted_activity, portrait_photo_status, body_photo_status, portrait_rejection_code, body_rejection_code, premier_moment, last_active_at, activity_proposals_count, last_reply_at, messages_count, boost_score, city, latitude, longitude, discovery_radius_km, location_updated_at, location_source, photo1_status, photo2_status, photo_moderation_overall, is_under_review, moderation_strikes_count, onboarding_completed, onboarding_done, practice_preferences, onboarding_sports_count, onboarding_sports_with_level_count, is_paused, is_active, sport_intensity, meet_vibe, planning_style, is_seed_demo, is_active_mode, referral_code, referred_by_user_id, rewind_credits, referral_plus_until, second_chance_credits, undo_swipe_credits, onboarding_variant, boost_credits, beta_splove_plus_unlocked, open_to_adapted_activities, height_cm, has_children, preferred_age_min, preferred_age_max, sport_match_preference, language, activity_photo_path, first_name, updated_at, sport_practice_type, meet_pref, sport_feeling, accepted_terms_at, accepted_privacy_at, photo2_path, portrait_path, fullbody_path, identity_verified, veriff_status, photo_3_url, photo_4_url, photo_5_url, onboarding_last_completed_step, onboarding_step1_sub_step, accepted_terms_version, accepted_privacy_version, ghost_move_visible, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, photo_status |
 | my_meetups | view | profiles.* |
 
-## RPC officielles (159)
+## RPC officielles (182)
 
 | Fonction | Frontend | Fichiers |
 | --- | --- | --- |
@@ -510,16 +546,19 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | activity_proposals_guard_response | — |  |
 | apply_mutual_positive_boost | — |  |
 | assign_sealed_profile_photo_owner | — |  |
+| begin_optional_photo_submission | — |  |
 | blocks_table_uses_id_suffix_columns | — |  |
 | bump_profile_activity_proposals_count | — |  |
 | cancel_activity_proposal | oui | src/lib/activityProposalResponseWindow.test.ts, src/lib/messages/activityProposalMutations.ts |
+| cancel_optional_photo_submission | — |  |
 | claim_account_deletion_storage_jobs | — |  |
-| claim_referral_invite | — |  |
+| claim_referral_invite | oui | src/services/referral.service.ts |
 | claim_sealed_profile_photo_owner | — |  |
 | commerce_feature_canon | — |  |
 | commerce_feature_is_suspended | — |  |
 | commerce_suspension_effective_at | — |  |
 | commit_account_deletion | — |  |
+| commit_optional_photo_submission | — |  |
 | complete_referral | oui | src/services/referral.service.ts |
 | conversation_match_blocked | — |  |
 | coup_franc_message_is_valid | — |  |
@@ -537,12 +576,9 @@ L'ancienne signature à 9 arguments est supprimée. Un refus exige `p_reject_rea
 | enforce_likes_no_block_legacy | — |  |
 | enforce_likes_no_block_liker | — |  |
 | enforce_matches_no_block | — |  |
-| enforce_meetup_proposals_integrity | — |  |
-| enforce_message_body_safety | — |  |
-| enforce_messages_no_active_block | — |  |
 
 
-_… et 119 autres fonctions (triggers, internes)._
+_… et 142 autres fonctions (triggers, internes)._
 
 ## Colonnes deprecated / legacy
 
@@ -575,19 +611,19 @@ _… et 119 autres fonctions (triggers, internes)._
 | activity_proposals | conversation_id | src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | counter_of | src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
 | activity_proposals | created_at | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
-| activity_proposals | expired_notified | src/lib/activityProposalsQuery.ts |
 | activity_proposals | expires_at | src/lib/activityProposalPendingAction.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | id | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
 | activity_proposals | location | src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | match_id | src/lib/messages/activityProposalMutations.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | meetup_confirmation | src/services/meetupConfirmation.service.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | note | src/lib/messages/activityProposalMutations.ts; src/lib/activityProposalsQuery.ts |
+| activity_proposals | offered_slots | src/lib/activityProposalsQuery.ts |
 | activity_proposals | place | src/lib/messages/activityProposalMutations.ts |
 | activity_proposals | proposer_id | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
-| activity_proposals | reminder_18h_sent | src/lib/activityProposalsQuery.ts |
-| activity_proposals | reminder_6h_sent | src/lib/activityProposalsQuery.ts |
 | activity_proposals | responded_at | src/services/activityProposals.service.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | scheduled_at | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/activityProposalsQuery.ts |
+| activity_proposals | selected_slot | src/lib/activityProposalsQuery.ts |
+| activity_proposals | slot_timezone | src/lib/activityProposalsQuery.ts |
 | activity_proposals | sport | src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts; src/lib/activityProposalsQuery.ts |
 | activity_proposals | status | src/lib/activityProposalPendingAction.ts; src/lib/messages/activityProposalMutations.ts; src/lib/syncBellNotifications.ts |
 | activity_proposals | supersedes_proposal_id | src/lib/messages/activityProposalMutations.ts |
@@ -629,7 +665,7 @@ _… et 119 autres fonctions (triggers, internes)._
 | discover_profile_crossings | target_id | src/services/discoverSwipes.service.ts |
 
 
-_… et 190 autres accès._
+_… et 183 autres accès._
 
 ## Allowlists (exceptions documentées)
 

@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseColumnDefs } from "./schema-column-defs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -155,17 +156,6 @@ function parseMigrations() {
   applySchemaAliases(tables, views);
 
   return { tables, views, functions, deprecated, migrationsRequired };
-}
-
-function parseColumnDefs(body, colSet) {
-  const lines = body.split("\n");
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("--") || trimmed.startsWith("CONSTRAINT")) continue;
-    if (/^(PRIMARY|UNIQUE|CHECK|FOREIGN|REFERENCES|EXCLUDE)\b/i.test(trimmed)) continue;
-    const m = trimmed.match(/^([a-z_][a-z0-9_]*)\s+/i);
-    if (m) colSet.add(m[1].toLowerCase());
-  }
 }
 
 function walkTsFiles(dir, out = []) {
