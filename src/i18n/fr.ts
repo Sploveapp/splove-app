@@ -262,6 +262,11 @@ const fr = {
   delete_confirm_desc: "Cette action est irréversible. Pour confirmer, tape",
   delete_confirm_suffix: "ci-dessous.",
   delete_confirm_button: "Confirmer la suppression",
+  welcome_dialog_title: "Bienvenue dans SPLove !",
+  welcome_dialog_body: "On te souhaite de belles rencontres, des moments sportifs inoubliables et, qui sait, de trouver chaussure à ton pied…",
+  welcome_dialog_invitation: "À toi de faire le premier pas !",
+  welcome_dialog_team: "L'équipe SPLove",
+  welcome_dialog_button: "C'est parti !",
   delete_farewell_title: "Ce n'est peut-être qu'un au revoir… ❤️",
   delete_farewell_p1:
     "Nous espérons que SPLove t'a permis de trouver l'amour, un partenaire sportif ou simplement de faire de belles rencontres.",

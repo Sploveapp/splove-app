@@ -3555,7 +3555,7 @@ export default function Onboarding() {
         onboarding_completed: rowForCommit.onboarding_completed === true,
         onboarding_done: rowForCommit.onboarding_done === true,
       });
-      navigate("/move", { replace: true });
+      navigate("/move", { replace: true, state: { sploveWelcomeForUserId: authUserId } });
     } catch (err) {
       logDetailedError("handleSubmit catch", err);
       console.error("ONBOARDING_SAVE_ERROR", err);

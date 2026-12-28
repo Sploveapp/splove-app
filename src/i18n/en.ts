@@ -259,6 +259,11 @@ const en = {
   delete_confirm_desc: "This action is irreversible. To confirm, type",
   delete_confirm_suffix: "below.",
   delete_confirm_button: "Confirm deletion",
+  welcome_dialog_title: "Welcome to SPLove!",
+  welcome_dialog_body: "Here's to wonderful encounters, unforgettable sporting moments and, who knows, finding your perfect match…",
+  welcome_dialog_invitation: "It's your turn to make the first move!",
+  welcome_dialog_team: "The SPLove team",
+  welcome_dialog_button: "Let's go!",
   delete_farewell_title: "This may only be a goodbye… ❤️",
   delete_farewell_p1:
     "We hope SPLove helped you find love, a sports partner, or simply wonderful encounters.",

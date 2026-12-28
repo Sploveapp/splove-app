@@ -4,6 +4,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { APP_BG } from "../constants/theme";
 import { useLegalNotice } from "../contexts/LegalNoticeContext";
 import { GlobalHeader } from "./GlobalHeader";
+import { WelcomeDialog } from "./account/WelcomeDialog";
 import { SPLoveBottomNav } from "./navigation/SPLoveBottomNav";
 import { DiscoverUndoNavProvider } from "../contexts/DiscoverUndoNavContext";
 import { useAuth } from "../contexts/AuthContext";
@@ -452,6 +453,20 @@ export function AppLayout() {
             />
           </div>
         ) : null}
+        {!legalNoticeHold &&
+          isProfileComplete &&
+          user?.id &&
+          location.pathname === "/move" &&
+          location.state?.sploveWelcomeForUserId === user.id ? (
+            <WelcomeDialog
+              onDismiss={() =>
+                navigate(location.pathname + location.search + location.hash, {
+                  replace: true,
+                  state: null,
+                })
+              }
+            />
+          ) : null}
       </div>
     </DiscoverUndoNavProvider>
   );
