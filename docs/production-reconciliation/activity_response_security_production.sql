@@ -1,6 +1,7 @@
 -- Production reconciliation: 2026-12-28
--- 3 tests transactionnels valides.
--- Blocage, expiration et contre-proposition : tests dedies restants.
+-- 5 tests transactionnels valides.
+-- Expiration et contre-proposition validees.
+-- Blocage : test dedie restant.
 -- Documentation uniquement, ne pas rejouer automatiquement.
 
 CREATE OR REPLACE FUNCTION "public"."respond_to_activity_proposal"("p_proposal_id" "uuid", "p_action" "text", "p_time_slot" "text", "p_location" "text", "p_note" "text", "p_sport" "text", "p_scheduled_at" timestamp with time zone) RETURNS "void"
