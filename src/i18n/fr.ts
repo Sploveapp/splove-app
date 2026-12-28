@@ -626,7 +626,7 @@ const fr = {
   "photos.primary": "Photo principale",
   "photos.secondary": "Photo secondaire",
   "photos.no_preview": "Aucun aperçu",
-  "photos.file_too_large": "Photo trop lourde. Taille maximale : 10 MB.",
+  "photos.file_too_large": "Photo trop lourde. Taille maximale : 30 Mo.",
   "profile.bio_title": "Bio",
   "profile.bio_placeholder": "Parle un peu de toi...",
   "gender.female": "Femme",
@@ -656,7 +656,7 @@ const fr = {
   onboarding_photo_activity: "En action",
   onboarding_photo_activity_hint: "En mouvement ou en pied",
   onboarding_photo_activity_preview: "Aperçu photo activité",
-  photo_file_formats_hint: "JPG, PNG, WebP - max 5 Mo",
+  photo_file_formats_hint: "Photo — compression automatique, max 30 Mo",
   style_you_prefer: "Tu préfères",
   style_your_pace: "Ton rythme",
   style_organization: "Ton organisation",
@@ -1153,7 +1153,7 @@ const fr = {
   onboarding_err_confirm_18: "Coche « J'ai 18 ans ou plus ».",
   onboarding_err_terms: "Accepte les conditions et la politique de confidentialité.",
   onboarding_err_photo_format: "Formats acceptés : JPG, PNG ou WebP.",
-  onboarding_err_photo_size: "Chaque photo doit faire 5 Mo maximum.",
+  onboarding_err_photo_size: "Chaque photo doit faire 30 Mo maximum.",
   onboarding_photo_add_at_least_one: "Ajoute tes 2 photos pour continuer.",
   onboarding_photo_second_required: "Ajoute tes 2 photos pour continuer.",
   onboarding_photo_help_hint:
@@ -1171,7 +1171,7 @@ const fr = {
     "Photo trop volumineuse — maximum {{maxMb}} Mo",
   onboarding_photo_err_format_png_jpg_only:
     "Format non pris en charge — JPG ou PNG uniquement",
-  onboarding_photo_formats_hint_png_jpg_only: "JPG ou PNG — max {{maxMb}} Mo",
+  onboarding_photo_formats_hint_png_jpg_only: "Compression automatique — max {{maxMb}} Mo",
   onboarding_photo_gallery_hint:
     "Ajoute entre {{min}} et {{max}} photos. La première est ta photo principale.",
   onboarding_photo_gallery_count: "{{count}} / {{max}} photos enregistrées",

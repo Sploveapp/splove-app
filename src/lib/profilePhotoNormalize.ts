@@ -3,6 +3,32 @@ export const PROFILE_PHOTO_JPEG_QUALITY = 0.85 as const;
 export const PROFILE_PHOTO_JPEG_MIME = "image/jpeg" as const;
 export const PROFILE_PHOTO_JPEG_EXT = "jpg" as const;
 
+export const PROFILE_PHOTO_INPUT_MAX_MB = 30;
+export const PROFILE_PHOTO_INPUT_MAX_BYTES =
+  PROFILE_PHOTO_INPUT_MAX_MB * 1024 * 1024;
+export const PROFILE_PHOTO_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
+export const PROFILE_PHOTO_MAX_SIDE = 2048;
+export const PROFILE_PHOTO_ACCEPT =
+  "image/jpeg,image/png,image/heic,image/heif,image/webp";
+
+export function isAcceptedProfilePhotoFile(file: File): boolean {
+  const type = file.type.trim().toLowerCase();
+  if (/^image\/(jpeg|png|heic|heif|webp)$/.test(type)) return true;
+  return !type && /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name);
+}
+
+export function profilePhotoTargetDimensions(
+  width: number,
+  height: number,
+  maxSide = PROFILE_PHOTO_MAX_SIDE,
+): { width: number; height: number } {
+  const ratio = Math.min(1, maxSide / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * ratio)),
+    height: Math.max(1, Math.round(height * ratio)),
+  };
+}
+
 /** Nom de fichier sûr avec extension `.jpg`. */
 export function buildNormalizedProfilePhotoFileName(originalName: string): string {
   const trimmed = typeof originalName === "string" ? originalName.trim() : "";
@@ -67,19 +93,27 @@ async function encodeCanvasJpeg(
   source: CanvasImageSource,
   width: number,
   height: number,
+  quality: number,
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("canvas_unavailable");
-  ctx.drawImage(source, 0, 0, width, height);
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas_unavailable");
+    ctx.drawImage(source, 0, 0, width, height);
 
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((value) => resolve(value), PROFILE_PHOTO_JPEG_MIME, PROFILE_PHOTO_JPEG_QUALITY);
-  });
-  if (!blob) throw new Error("jpeg_encode_failed");
-  return blob;
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, PROFILE_PHOTO_JPEG_MIME, quality);
+    });
+    if (!blob || !blob.size || blob.type !== PROFILE_PHOTO_JPEG_MIME) {
+      throw new Error("jpeg_encode_failed");
+    }
+    return blob;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 /**
@@ -89,14 +123,36 @@ async function encodeCanvasJpeg(
 export async function normalizeProfilePhotoForUpload(file: File): Promise<File> {
   if (!(file instanceof File)) throw new Error("invalid_file");
   if (file.size <= 0) throw new Error("empty_file");
+  if (file.size > PROFILE_PHOTO_INPUT_MAX_BYTES) {
+    throw new Error("photo_input_too_large");
+  }
 
   const decoded = await decodeImageFile(file);
   try {
-    const blob = await encodeCanvasJpeg(decoded.source, decoded.width, decoded.height);
-    return new File([blob], buildNormalizedProfilePhotoFileName(file.name), {
-      type: PROFILE_PHOTO_JPEG_MIME,
-      lastModified: Date.now(),
-    });
+    const attempts = [
+      [PROFILE_PHOTO_MAX_SIDE, PROFILE_PHOTO_JPEG_QUALITY],
+      [1600, 0.78],
+      [1200, 0.72],
+      [800, 0.65],
+    ] as const;
+
+    for (const [maxSide, quality] of attempts) {
+      const size = profilePhotoTargetDimensions(
+        decoded.width, decoded.height, maxSide
+      );
+      const blob = await encodeCanvasJpeg(
+        decoded.source, size.width, size.height, quality
+      );
+
+      if (blob.size <= PROFILE_PHOTO_OUTPUT_MAX_BYTES) {
+        return new File([blob], buildNormalizedProfilePhotoFileName(file.name), {
+          type: PROFILE_PHOTO_JPEG_MIME,
+          lastModified: Date.now(),
+        });
+      }
+    }
+
+    throw new Error("photo_output_too_large");
   } finally {
     decoded.cleanup?.();
   }

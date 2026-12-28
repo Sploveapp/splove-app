@@ -16,6 +16,11 @@ import { useMoveProfilePhotoDisplay } from "../../hooks/useMoveProfilePhotoDispl
 import { supabase } from "../../lib/supabase";
 import { uploadProfilePhoto } from "../../lib/profilePhotoUpload";
 import {
+  PROFILE_PHOTO_ACCEPT as PHOTO_ACCEPT,
+  PROFILE_PHOTO_INPUT_MAX_BYTES as PHOTO_MAX_BYTES,
+  isAcceptedProfilePhotoFile,
+} from "../../lib/profilePhotoNormalize";
+import {
   ONBOARDING_MAX_PHOTOS,
   ONBOARDING_MIN_PHOTOS,
   countPersistedGalleryPhotos,
@@ -34,8 +39,7 @@ import {
   type OptionalPhotoStatusBySlot,
 } from "../../lib/editProfilePhotoStatus";
 
-const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
-const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
 
 export type EditProfilePhotoGalleryProps = {
   userId: string;
@@ -159,7 +163,7 @@ export function EditProfilePhotoGallery({
     async (file: File | null | undefined, slotIndex: number) => {
       if (!file) return;
       onPhotoError(null);
-      if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
+      if (!isAcceptedProfilePhotoFile(file)) {
         onPhotoError(t("onboarding_photo_err_format"));
         return;
       }

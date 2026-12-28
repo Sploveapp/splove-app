@@ -5,6 +5,12 @@ import { useMoveProfilePhotoDisplay } from "../../hooks/useMoveProfilePhotoDispl
 import { supabase } from "../../lib/supabase";
 import { uploadProfilePhoto } from "../../lib/profilePhotoUpload";
 import {
+  PROFILE_PHOTO_ACCEPT as PHOTO_ACCEPT,
+  PROFILE_PHOTO_INPUT_MAX_BYTES as PHOTO_MAX_BYTES,
+  isAcceptedProfilePhotoFile,
+} from "../../lib/profilePhotoNormalize";
+import { PROFILE_PHOTO_INPUT_MAX_MB as PHOTO_MAX_MB } from "../../lib/profilePhotoNormalize";
+import {
   ONBOARDING_MAX_PHOTOS,
   ONBOARDING_MIN_PHOTOS,
   countPersistedGalleryPhotos,
@@ -23,9 +29,7 @@ import {
   photoUploadUserMessageKey,
 } from "../../lib/photoUploadLog";
 
-const PHOTO_ACCEPT = "image/jpeg,image/png,image/heic,image/heif,image/webp";
-const PHOTO_MAX_MB = 5;
-const PHOTO_MAX_BYTES = PHOTO_MAX_MB * 1024 * 1024;
+
 
 export type OnboardingPhotoGalleryStepProps = {
   userId: string;
@@ -44,14 +48,7 @@ function slotLabel(index: number, t: (key: string, vars?: Record<string, string 
   return t("onboarding_photo_extra", { n: index + 1 });
 }
 
-function isAcceptedOnboardingPhotoFile(file: File): boolean {
-  const type = file.type.trim().toLowerCase();
-  if (/^image\/(jpeg|png|heic|heif|webp)$/.test(type)) return true;
-  if (!type) {
-    return /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name);
-  }
-  return false;
-}
+
 
 function GallerySlotImage({
   storedRef,
@@ -136,7 +133,7 @@ export function OnboardingPhotoGalleryStep({
         userId,
       });
 
-      if (!isAcceptedOnboardingPhotoFile(file)) {
+      if (!isAcceptedProfilePhotoFile(file)) {
         setSlotError(slotIndex, t("onboarding_photo_err_format"));
         URL.revokeObjectURL(preview);
         return;
