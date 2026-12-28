@@ -1,5 +1,5 @@
 import { isSealedOptionalPhotoRef, type OptionalPhotoSlot } from "../../lib/optionalPhotoModeration";
-import { useCallback, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   APP_BG,
   APP_BORDER,
@@ -44,6 +44,7 @@ import {
 export type EditProfilePhotoGalleryProps = {
   userId: string;
   draftUrls: string[];
+  savedUrls: string[];
   onDraftChange: (urls: string[]) => void;
   uploadingSlotIndex: number | null;
   onUploadingSlotChange: (index: number | null) => void;
@@ -60,13 +61,19 @@ function GallerySlotImage({
   storedRef,
   userId,
   localPreview,
+  isUploading,
 }: {
   storedRef: string;
   userId: string;
   localPreview: string | null;
+  isUploading: boolean;
 }) {
   const photo = useMoveProfilePhotoDisplay(storedRef, userId, "edit_profile.gallery");
-  const src = localPreview || photo.displaySrc;
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
+  const usablePreview = localPreview && failedPreview !== localPreview
+    ? localPreview
+    : null;
+  const src = usablePreview || (isUploading ? null : photo.displaySrc);
   if (!src) {
     return (
       <div
@@ -84,6 +91,10 @@ function GallerySlotImage({
   return (
     <img
       src={src}
+      onError={() => {
+        if (usablePreview) setFailedPreview(usablePreview);
+        else photo.onImageError();
+      }}
       alt=""
       style={{
         width: "100%",
@@ -105,6 +116,7 @@ function slotLabel(index: number, t: (key: string, vars?: Record<string, string 
 export function EditProfilePhotoGallery({
   userId,
   draftUrls,
+  savedUrls,
   onDraftChange,
   uploadingSlotIndex,
   onUploadingSlotChange,
@@ -118,16 +130,42 @@ export function EditProfilePhotoGallery({
 }: EditProfilePhotoGalleryProps) {
   const { t } = useTranslation();
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const [localPreviews, setLocalPreviews] = useState<(string | null)[]>(() =>
-    Array.from({ length: ONBOARDING_MAX_PHOTOS }, () => null),
-  );
+  const [localPreviews, setLocalPreviews] = useState<Record<string, string>>({});
+  const [uploadPreview, setUploadPreview] = useState<{
+    slotIndex: number;
+    url: string;
+  } | null>(null);
+  const previewUrlsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    const urls = previewUrlsRef.current;
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
 
   const gallery = normalizeGalleryUrls(draftUrls);
+  const savedGallery = normalizeGalleryUrls(savedUrls);
+
+  const isUnsaved = (index: number) =>
+    Boolean(gallery[index]?.trim()) &&
+    gallery[index]?.trim() !== savedGallery[index]?.trim();
+
+  const confirmedStatus = (
+    index: number,
+    status: EditProfileMandatoryStatus | null,
+  ): EditProfileMandatoryStatus | null =>
+    !photoStatusReady || uploadingSlotIndex === index || isUnsaved(index)
+      ? null
+      : status;
   const persistedCount = countPersistedGalleryPhotos(gallery);
   const galleryCounts = countEditProfileGalleryPhotos({
-    gallery,
-    slot1Status,
-    slot2Status,
+    gallery: gallery.map((ref, index) =>
+      uploadingSlotIndex === index ? "" : ref
+    ),
+    slot1Status: confirmedStatus(0, slot1Status),
+    slot2Status: confirmedStatus(1, slot2Status),
   });
   const displayedSubmitted = galleryCounts.submittedCount;
   const displayedApproved = galleryCounts.approvedCount;
@@ -173,11 +211,9 @@ export function EditProfilePhotoGallery({
       }
 
       const preview = URL.createObjectURL(file);
-      setLocalPreviews((prev) => {
-        const next = [...prev];
-        next[slotIndex] = preview;
-        return next;
-      });
+      previewUrlsRef.current.add(preview);
+      setUploadPreview({ slotIndex, url: preview });
+      let retained = false;
       onUploadingSlotChange(slotIndex);
 
       try {
@@ -191,20 +227,41 @@ export function EditProfilePhotoGallery({
           return;
         }
 
+        if (!previewUrlsRef.current.has(preview)) return;
+
+        const nextPreviews = {
+          ...localPreviews,
+          [uploaded.storedRef]: preview,
+        };
+
+        for (const [ref, url] of Object.entries(nextPreviews)) {
+          if (!nextUrls.includes(ref)) {
+            URL.revokeObjectURL(url);
+            previewUrlsRef.current.delete(url);
+            delete nextPreviews[ref];
+          }
+        }
+
+        retained = true;
+        setLocalPreviews(nextPreviews);
         onDraftChange(nextUrls);
       } catch {
-        onPhotoError(t("onboarding_photo_err_upload_failed"));
+        if (previewUrlsRef.current.has(preview)) {
+          onPhotoError(t("onboarding_photo_err_upload_failed"));
+        }
       } finally {
-        onUploadingSlotChange(null);
-        setLocalPreviews((prev) => {
-          const next = [...prev];
-          if (next[slotIndex]?.startsWith("blob:")) URL.revokeObjectURL(next[slotIndex]!);
-          next[slotIndex] = null;
-          return next;
-        });
+        const active = previewUrlsRef.current.has(preview);
+        if (!retained) {
+          URL.revokeObjectURL(preview);
+          previewUrlsRef.current.delete(preview);
+        }
+        if (active) {
+          onUploadingSlotChange(null);
+          setUploadPreview(null);
+        }
       }
     },
-    [gallery, onDraftChange, onPhotoError, onUploadingSlotChange, t, userId],
+    [gallery, localPreviews, onDraftChange, onPhotoError, onUploadingSlotChange, t, userId],
   );
 
   const handleRemove = useCallback(
@@ -302,10 +359,17 @@ export function EditProfilePhotoGallery({
           const savedUrl = gallery[slotIndex]?.trim() ?? "";
           const isUploading = uploadingSlotIndex === slotIndex;
           const isPrimary = slotIndex === 0;
-          const slotStatus = statusForSlot(slotIndex);
-          const slotStatusLabel = savedUrl || isEditProfilePhotoAwaitingReview(slotStatus) || slotStatus === "rejected"
-            ? statusLabel(slotStatus)
-            : null;
+          const slotStatus = confirmedStatus(slotIndex, statusForSlot(slotIndex));
+          const localPreview = uploadPreview?.slotIndex === slotIndex
+            ? uploadPreview.url
+            : localPreviews[savedUrl] ?? null;
+          const slotStatusLabel = isUploading
+            ? null
+            : isUnsaved(slotIndex)
+              ? t("edit_profile_photo_status_unsaved")
+              : savedUrl || isEditProfilePhotoAwaitingReview(slotStatus) || slotStatus === "rejected"
+                ? statusLabel(slotStatus)
+                : null;
           const awaitingStatusHydration =
             !photoStatusReady && !savedUrl && slotIndex < ONBOARDING_MIN_PHOTOS;
           const showPendingPlaceholder =
@@ -348,11 +412,13 @@ export function EditProfilePhotoGallery({
                 style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
               />
 
-              {savedUrl ? (
+              {savedUrl || localPreview ? (
                 <GallerySlotImage
+                  key={savedUrl}
                   storedRef={savedUrl}
                   userId={userId}
-                  localPreview={localPreviews[slotIndex]}
+                  localPreview={localPreview}
+                  isUploading={isUploading}
                 />
               ) : awaitingStatusHydration ? (
                 <div

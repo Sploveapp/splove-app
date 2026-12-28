@@ -1207,6 +1207,7 @@ const fr = {
   edit_profile_photos_count:
     "{{submitted}} transmises · {{approved}} approuvées / {{max}}",
   edit_profile_photo_status_approved: "Approuvée",
+  edit_profile_photo_status_unsaved: "À enregistrer",
   edit_profile_photo_status_pending: "En cours de vérification",
   edit_profile_photo_status_rejected: "Refusée",
   edit_profile_photo_pending_unpublished:

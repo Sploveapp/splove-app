@@ -1190,6 +1190,7 @@ const en = {
   edit_profile_photos_count:
     "{{submitted}} submitted · {{approved}} approved / {{max}}",
   edit_profile_photo_status_approved: "Approved",
+  edit_profile_photo_status_unsaved: "Ready to save",
   edit_profile_photo_status_pending: "Under review",
   edit_profile_photo_status_rejected: "Rejected",
   edit_profile_photo_pending_unpublished:

@@ -1181,8 +1181,10 @@ export default function EditProfile() {
           <h2 style={{ margin: "0 0 10px", fontSize: 15, color: APP_TEXT }}>{t("photos.title")}</h2>
           {user?.id ? (
             <EditProfilePhotoGallery
+              key={user.id}
               userId={user.id}
               draftUrls={draftGalleryUrls}
+              savedUrls={savedGalleryUrls}
               onDraftChange={setDraftGalleryUrls}
               uploadingSlotIndex={photoUploadingSlotIndex}
               onUploadingSlotChange={setPhotoUploadingSlotIndex}
