@@ -7,7 +7,7 @@ export type ProfileSportWriteRow = {
   level: string | null;
 };
 
-const SPORT_ID_PATTERN = /^\d+$/;
+const SPORT_ID_PATTERN = /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 export function buildEditProfileSportRows(
   profileId: string,
@@ -36,6 +36,11 @@ export async function replaceOwnProfileSports(
   profileId: string,
   rows: readonly ProfileSportWriteRow[],
 ): Promise<void> {
+  const keepIds = profileSportIdsSafeForFilter(rows.map((row) => row.sport_id));
+  if (rows.length > 0 && keepIds.length !== rows.length) {
+    throw new Error("profile_sports_invalid_sport_id");
+  }
+
   if (rows.length > 0) {
     const { error: upsertError } = await client
       .from("profile_sports")
@@ -43,11 +48,6 @@ export async function replaceOwnProfileSports(
     if (upsertError) {
       throw upsertError;
     }
-  }
-
-  const keepIds = profileSportIdsSafeForFilter(rows.map((row) => row.sport_id));
-  if (rows.length > 0 && keepIds.length !== rows.length) {
-    throw new Error("profile_sports_invalid_sport_id");
   }
 
   const deletion = client.from("profile_sports").delete().eq("profile_id", profileId);
