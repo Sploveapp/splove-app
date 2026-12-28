@@ -1,3 +1,4 @@
+import { SportPracticeLevelDialog } from "../components/onboarding/SportPracticeLevelDialog";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -140,7 +141,6 @@ import {
   sportPictogramForSlug,
 } from "../lib/onboardingSportsQuickPick";
 import {
-  SPORT_PRACTICE_LEVELS,
   hasValidSportPracticeLevel,
   normalizeSportPracticeLevel,
   sportPracticeLevelI18nKey,
@@ -735,6 +735,7 @@ export default function Onboarding() {
   const [selectedSportIds, setSelectedSportIds] = useState<(string | number)[]>([]);
   const [selectedSports, setSelectedSports] = useState<SportOption[]>([]);
   const [sportLevelsById, setSportLevelsById] = useState<Record<string, string>>({});
+  const [sportLevelPicker, setSportLevelPicker] = useState<SportOption | null>(null);
   const [sportMatchPreference, setSportMatchPreference] =
     useState<OnboardingSportMatchPreference>("same_sports");
   const [sportTime, setSportTime] = useState("");
@@ -1733,21 +1734,26 @@ export default function Onboarding() {
       .slice(0, 12);
   }, [sportSearch, sportsCatalog, selectedSportIds]);
 
-  function toggleSportById(sportId: string | number): void {
-    const sportKey = String(sportId);
-    setSelectedSportIds((prev) => {
-      if (prev.some((id) => String(id) === sportKey)) {
-        return prev.filter((id) => String(id) !== sportKey);
-      }
-      if (prev.length >= 3) return prev;
-      return [...prev, sportId];
-    });
+  function openSportLevelPicker(sport: SportOption): void {
+    const alreadySelected = selectedSportIds.some(
+      id => String(id) === String(sport.id)
+    );
+
+    if (!alreadySelected && selectedSportIds.length >= ONBOARDING_SPORT_SLOT_MAX) return;
+
+    setSportLevelPicker(sport);
+  }
+
+  function removeSportById(sportId: string | number): void {
+    setSelectedSportIds(prev =>
+      prev.filter(id => String(id) !== String(sportId))
+    );
   }
 
   function addTypedSport(): void {
     const firstMatch = searchMatches[0];
     if (!firstMatch) return;
-    toggleSportById(firstMatch.id);
+    openSportLevelPicker(firstMatch);
     setSportSearch("");
   }
 
@@ -4073,76 +4079,86 @@ export default function Onboarding() {
                   ) : null}
 
                   {selectedSports.length > 0 && (
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {selectedSports.map((s) => (
-                        <motion.button
-                          key={String(s.id)}
-                          type="button"
-                          whileTap={{ scale: 0.97 }}
-                          onClick={() => toggleSportById(s.id)}
-                          className="rounded-full border-2 px-3.5 py-2 text-xs font-semibold shadow-sm transition-shadow"
-                          style={{
-                            borderColor: BRAND_BG,
-                            background: BRAND_BG,
-                            color: TEXT_ON_BRAND,
-                          }}
-                        >
-                          <span>{s.name}</span>
-                          <span className="ml-1 opacity-90" aria-hidden>
-                            ×
-                          </span>
-                        </motion.button>
-                      ))}
-                    </div>
-                  )}
-                  {selectedSports.length > 0 && (
-                    <div className="space-y-4">
-                      {selectedSports.map((s) => {
-                        const sportKey = String(s.id);
-                        const picto = sportPictogramForSlug(s.slug ?? null);
-                        const currentLevel = normalizeSportPracticeLevel(sportLevelsById[sportKey]);
+                    <div className="space-y-2">
+                      {selectedSports.map(sport => {
+                        const level = normalizeSportPracticeLevel(
+                          sportLevelsById[String(sport.id)]
+                        );
+
                         return (
-                          <div
-                            key={sportKey}
-                            className="rounded-2xl border border-app-border bg-app-card p-4 shadow-sm ring-1 ring-white/[0.04]"
-                          >
-                            <div className="mb-3 flex items-center gap-2.5">
-                              <span className="text-[1.15rem] leading-none" aria-hidden>
-                                {picto}
+                          <div key={String(sport.id)}
+                            className="flex items-center gap-2 rounded-2xl border border-app-border bg-app-card p-3">
+                            <button
+                              type="button"
+                              onClick={() => openSportLevelPicker(sport)}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              <span aria-hidden>
+                                {sportPictogramForSlug(sport.slug ?? null)}
                               </span>
-                              <span className="text-[14px] font-semibold text-app-text">{s.name}</span>
-                            </div>
-                            <span className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.12em] text-app-muted">
-                              {t("sport_practice_level_label")}
-                            </span>
-                            <div className="grid grid-cols-2 gap-2">
-                              {SPORT_PRACTICE_LEVELS.map((level) => {
-                                const active = currentLevel === level;
-                                return (
-                                  <motion.button
-                                    key={level}
-                                    type="button"
-                                    whileTap={{ scale: 0.97 }}
-                                    onClick={() =>
-                                      setSportLevelsById((prev) => ({ ...prev, [sportKey]: level }))
-                                    }
-                                    className="rounded-xl border-2 px-3 py-2.5 text-left text-[13px] font-semibold transition-shadow"
-                                    style={{
-                                      borderColor: active ? BRAND_BG : APP_BORDER,
-                                      background: active ? BRAND_BG : APP_CARD,
-                                      color: active ? TEXT_ON_BRAND : APP_TEXT_MUTED,
-                                    }}
-                                    aria-pressed={active}
-                                  >
-                                    {t(sportPracticeLevelI18nKey(level))}
-                                  </motion.button>
-                                );
-                              })}
-                            </div>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold text-app-text">
+                                  {sport.name}
+                                </span>
+                                <span className="block text-xs text-app-muted">
+                                  {level
+                                    ? t(sportPracticeLevelI18nKey(level))
+                                    : t("onboarding_sport_choose_level")}
+                                </span>
+                              </span>
+                              <span aria-hidden className="text-app-muted">
+                                ›
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={t("onboarding_sport_remove", { sport: sport.name })}
+                              onClick={() => removeSportById(sport.id)}
+                              className="min-h-11 min-w-11 rounded-xl border border-app-border text-xl text-app-muted"
+                            >
+                              ×
+                            </button>
                           </div>
                         );
                       })}
                     </div>
+                  )}
+
+                  {sportLevelPicker && (
+                    <SportPracticeLevelDialog
+                      sportName={sportLevelPicker.name}
+                      pictogram={sportPictogramForSlug(sportLevelPicker.slug ?? null)}
+                      value={normalizeSportPracticeLevel(sportLevelsById[String(sportLevelPicker.id)])}
+                      onDismiss={() => setSportLevelPicker(null)}
+                      onChoose={level => {
+                        const sportId = sportLevelPicker.id;
+                        const alreadySelected = selectedSportIds.some(
+                          id => String(id) === String(sportId)
+                        );
+
+                        if (!alreadySelected &&
+                            selectedSportIds.length >= ONBOARDING_SPORT_SLOT_MAX) {
+                          setSportLevelPicker(null);
+                          return;
+                        }
+
+                        setSelectedSportIds(prev =>
+                          prev.some(id => String(id) === String(sportId))
+                            ? prev
+                            : prev.length < ONBOARDING_SPORT_SLOT_MAX
+                              ? [...prev, sportId]
+                              : prev
+                        );
+
+                        setSportLevelsById(prev => ({
+                          ...prev,
+                          [String(sportId)]: level,
+                        }));
+
+                        setSportLevelPicker(null);
+                      }}
+                    />
                   )}
 
                   {quickPickSportsOrdered.length > 0 ? (
@@ -4159,7 +4175,7 @@ export default function Onboarding() {
                               key={String(sport.id)}
                               type="button"
                               whileTap={{ scale: 0.96 }}
-                              onClick={() => toggleSportById(sport.id)}
+                              onClick={() => openSportLevelPicker(sport)}
                               className="flex min-h-[56px] w-full items-stretch overflow-hidden rounded-2xl border-2 text-left transition-shadow duration-200"
                               style={{
                                 borderColor: isSelected ? BRAND_BG : APP_BORDER,
@@ -4180,8 +4196,15 @@ export default function Onboarding() {
                               >
                                 {picto}
                               </span>
-                              <span className="flex flex-1 items-center px-2.5 py-3 text-[13px] font-semibold leading-snug">
+                              <span className="flex flex-1 flex-col justify-center px-2.5 py-3 text-[13px] font-semibold leading-snug">
                                 {sport.name}
+                                {isSelected && normalizeSportPracticeLevel(sportLevelsById[String(sport.id)]) && (
+                                  <span className="mt-1 text-[11px] opacity-90">
+                                    {t(sportPracticeLevelI18nKey(
+                                      normalizeSportPracticeLevel(sportLevelsById[String(sport.id)])!
+                                    ))}
+                                  </span>
+                                )}
                               </span>
                             </motion.button>
                           );
@@ -4225,7 +4248,7 @@ export default function Onboarding() {
                               type="button"
                               className="w-full px-3 py-2.5 text-left transition-colors hover:bg-app-border"
                               onClick={() => {
-                                toggleSportById(s.id);
+                                openSportLevelPicker(s);
                                 setSportSearch("");
                               }}
                             >
