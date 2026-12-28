@@ -297,6 +297,18 @@ export default function Auth() {
     clearOnboardingUiLocalCache();
   }, [user?.id, isProfileComplete, isProfileLoading]);
 
+  useLayoutEffect(() => {
+    const input = passwordInputRef.current;
+    const selection = passwordSelectionRef.current;
+    if (!input || !selection) return;
+    input.focus({ preventScroll: true });
+    try {
+      input.setSelectionRange(selection.start, selection.end);
+    } catch {
+      /* iOS peut ignorer la sélection sur type=password */
+    }
+  }, [showPassword]);
+
   const emailDirect = emailFormDirectFromSearchParams(searchParams);
   const showEmailFormBlock = showEmailForm || emailDirect;
   const authBootstrapping = !isAuthInitialized || isLoading;
@@ -469,17 +481,6 @@ export default function Auth() {
     setShowPassword((visible) => !visible);
   }
 
-  useLayoutEffect(() => {
-    const input = passwordInputRef.current;
-    const selection = passwordSelectionRef.current;
-    if (!input || !selection) return;
-    input.focus({ preventScroll: true });
-    try {
-      input.setSelectionRange(selection.start, selection.end);
-    } catch {
-      /* iOS peut ignorer la sélection sur type=password */
-    }
-  }, [showPassword]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

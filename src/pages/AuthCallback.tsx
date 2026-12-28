@@ -145,10 +145,13 @@ function NativeOAuthCallbackGuard() {
 }
 
 export default function AuthCallback() {
-  const nativeCapacitor = isNativeCapacitorApp();
-  if (nativeCapacitor) {
+  if (isNativeCapacitorApp()) {
     return <NativeOAuthCallbackGuard />;
   }
+  return <WebAuthCallback />;
+}
+
+function WebAuthCallback() {
 
   setOauthProcessingLock();
   restoreWebOAuthSplashFromStorage();

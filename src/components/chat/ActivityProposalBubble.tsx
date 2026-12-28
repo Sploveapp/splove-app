@@ -90,8 +90,8 @@ export function ActivityProposalBubble({
   onCounter,
   onCancel,
 }: ActivityProposalBubbleProps) {
-  if (!p?.id) return null;
   const { t, language } = useTranslation();
+  if (!p?.id) return null;
   const dateLocale = language === "en" ? "en-GB" : "fr-FR";
   const ctx = buildProposalRulesContext({
     proposal: p,

@@ -51,7 +51,14 @@ type Props = {
   onBlock?: (profileId: string) => void;
 };
 
-export function LikesYouProfileCard({
+export function LikesYouProfileCard(props: Props) {
+  const profile = props.like.profile;
+  if (!profile) return null;
+  return <LikesYouProfileCardContent {...props} profile={profile} />;
+}
+
+function LikesYouProfileCardContent({
+  profile,
   like,
   onLikeBack,
   onPass,
@@ -60,12 +67,10 @@ export function LikesYouProfileCard({
   onReport,
   onReportPhoto,
   onBlock,
-}: Props) {
+}: Props & { profile: NonNullable<LikeReceived["profile"]> }) {
   console.error("[TRACE EXECUTED] LikesYouProfileCard");
   const { t } = useTranslation();
   const playAccess = useSplovePlayAccess();
-  const profile = like.profile;
-  if (!profile) return null;
   const profileWithOptional = profile as {
     birth_date?: string | null;
     moment_preference?: string | null;
