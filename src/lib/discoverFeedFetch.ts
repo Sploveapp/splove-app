@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { buildPrivateDiscoverDistanceById } from "./discoverPrivateGps";
 import type { Profile } from "../contexts/AuthContext";
 import { moveDebug, moveDebugSupabaseError, type MoveDebugSupabaseError } from "./moveDebug";
 
@@ -24,11 +25,12 @@ type RpcFeedRow = {
 };
 
 function logDiscoverFeedSupabaseError(
+  rpc: string,
   error: { code?: string; message?: string; details?: string; hint?: string },
 ) {
   console.warn("[Discover feed] Supabase error", {
     stage: "rpc",
-    rpc: "get_discover_feed_alive",
+    rpc,
     code: error.code ?? null,
     message: error.message ?? null,
     details: error.details ?? null,
@@ -43,16 +45,20 @@ function logDiscoverFeedSupabaseError(
 export async function fetchDiscoverFeedAlive(
   limit: number,
   viewerId: string,
+  privateGps = false,
 ): Promise<{
   rows: DiscoverFeedRow[];
   source: "rpc";
   error: string | null;
   errorMeta: DiscoverFeedFetchErrorMeta | null;
 }> {
-  moveDebug("start", { viewerId, limit });
+  const rpc = privateGps
+    ? "splove_discover_private_feed"
+    : "get_discover_feed_alive";
+  moveDebug("start", { viewerId, limit, privateGps });
   try {
-    moveDebug("query/rpc", { rpc: "get_discover_feed_alive", p_limit: limit });
-    const { data, error } = await supabase.rpc("get_discover_feed_alive", { p_limit: limit });
+    moveDebug("query/rpc", { rpc, p_limit: limit });
+    const { data, error } = await supabase.rpc(rpc, { p_limit: limit });
     if (!error) {
       const rows = ((data ?? []) as RpcFeedRow[]).map((row) => ({
         profile: (row.profile ?? null) as Profile | null,
@@ -61,6 +67,9 @@ export async function fetchDiscoverFeedAlive(
         vibe_label: row.vibe_label ?? null,
         feed_reason: row.feed_reason ?? null,
       }));
+      if (privateGps) {
+        buildPrivateDiscoverDistanceById(rows.map((r) => r.profile));
+      }
       moveDebug("data", {
         source: "rpc",
         rowCount: rows.length,
@@ -70,11 +79,11 @@ export async function fetchDiscoverFeedAlive(
       return { rows, source: "rpc", error: null, errorMeta: null };
     }
 
-    moveDebugSupabaseError("error", "get_discover_feed_alive", error, { source: "rpc" });
-    logDiscoverFeedSupabaseError(error);
+    moveDebugSupabaseError("error", rpc, error, { source: "rpc" });
+    logDiscoverFeedSupabaseError(rpc, error);
     const errorMeta: DiscoverFeedFetchErrorMeta = {
       stage: "rpc",
-      query: "get_discover_feed_alive",
+      query: rpc,
       code: error.code ?? null,
       message: error.message ?? null,
       details: error.details ?? null,
@@ -87,7 +96,7 @@ export async function fetchDiscoverFeedAlive(
     return {
       rows: [],
       source: "rpc",
-      error: error.message?.trim() ? error.message : "get_discover_feed_alive",
+      error: error.message?.trim() ? error.message : rpc,
       errorMeta,
     };
   } catch (e) {
