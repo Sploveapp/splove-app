@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "./privateGpsMode";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { OnboardingFlowLog } from "./onboardingFlowLog";
 import { profileRowHasCanonicalPhotos } from "./onboardingProfilePhotos";
@@ -15,7 +16,7 @@ export async function readOnboardingProfileForCompletion(
   client: SupabaseClient,
   userId: string,
 ) {
-  if (import.meta.env.MODE === "splove-gps-test") {
+  if (isPrivateGpsEnabled()) {
     const tiers = ONBOARDING_PROFILE_HYDRATE_TIERS.map(
       (tier) => Array.from(
         new Set(

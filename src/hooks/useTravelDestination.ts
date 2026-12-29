@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "../lib/privateGpsMode";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseFiniteCoordinate, type DiscoveryRadiusKm } from "../constants/discoverGeo";
 import { resolveTravelDestinationAccess, type TravelDestinationAccess } from "../lib/travelDestinationAccess";
@@ -65,7 +66,7 @@ export function useTravelDestination(userId: string | null | undefined) {
     try {
       const [accessRes, profileRes] = await Promise.all([
         resolveTravelDestinationAccess(userId),
-        import.meta.env.MODE === "splove-gps-test"
+        isPrivateGpsEnabled()
           ? fetchViewerTravelFields(userId).then((data) => ({ data }))
           : supabase
               .from("profiles")

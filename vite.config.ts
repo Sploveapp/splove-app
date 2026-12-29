@@ -22,6 +22,18 @@ export default defineConfig(({ mode }) => {
         ) {
           throw new Error('GPS test: serveur non autorise')
         }
+        if (
+          env.VITE_PRIVATE_GPS === '1' &&
+          mode !== 'splove-gps-test' &&
+          (
+            mode !== 'production' ||
+            url !== 'https:' + '//qkcmtnhkfhxnfsbybugf.supabase.co' ||
+            !key
+          )
+        ) {
+          throw new Error('GPS prive: configuration officielle invalide')
+        }
+
         if (!url || !key) {
           this.warn(
             '[splove] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absents au build — ' +

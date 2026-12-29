@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "../lib/privateGpsMode";
 import { supabase } from "../lib/supabase";
 import { selectProfilesFirstMatch } from "../lib/profileSelect";
 import { normalizeDiscoveryRadiusKm } from "../constants/discoverGeo";
@@ -15,7 +16,7 @@ const VIEWER_TRAVEL_SELECT =
 export async function fetchViewerTravelFields(userId: string): Promise<Record<string, unknown> | null> {
   if (!userId) return null;
 
-  if (import.meta.env.MODE === "splove-gps-test") {
+  if (isPrivateGpsEnabled()) {
     const result = await selectProfilesFirstMatch(
       supabase,
       userId,

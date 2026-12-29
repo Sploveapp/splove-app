@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "./privateGpsMode";
 import { supabase } from "./supabase";
 import { buildPrivateDiscoverDistanceById } from "./discoverPrivateGps";
 import type { Profile } from "../contexts/AuthContext";
@@ -45,22 +46,15 @@ function logDiscoverFeedSupabaseError(
 export async function fetchDiscoverFeedAlive(
   limit: number,
   viewerId: string,
-  privateGps = import.meta.env.MODE === "splove-gps-test",
+  privateGps = isPrivateGpsEnabled(),
 ): Promise<{
   rows: DiscoverFeedRow[];
   source: "rpc";
   error: string | null;
   errorMeta: DiscoverFeedFetchErrorMeta | null;
 }> {
-  if (privateGps) {
-    const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
-
-    if (
-      import.meta.env.MODE !== "splove-gps-test" ||
-      host !== "mdutrpmgxxbisjhaygzh.supabase.co"
-    ) {
-      throw new Error("Private GPS test requires SPLove Test");
-    }
+  if (privateGps !== isPrivateGpsEnabled()) {
+    throw new Error("Private GPS mode mismatch");
   }
 
   const rpc = privateGps

@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "./privateGpsMode";
 /**
  * Colonnes `profiles` : lecture en cascade (du plus riche → noyau stable) pour
  * compatibilité local / Render si certaines migrations ne sont pas appliquées.
@@ -471,7 +472,7 @@ export async function selectProfilesFirstMatch(
   usedSelect: string | null;
   lastError: { code?: string; message?: string } | null;
 }> {
-  const privateGps = import.meta.env.MODE === "splove-gps-test";
+  const privateGps = isPrivateGpsEnabled();
 
   const privateFields = new Set([
     "latitude", "longitude",
@@ -488,14 +489,6 @@ export async function selectProfilesFirstMatch(
   });
 
   if (privateGps) {
-    const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
-
-    if (
-      host !== "mdutrpmgxxbisjhaygzh.supabase.co"
-    ) {
-      return privateReadError();
-    }
-
     const { data, error } = await client.auth.getSession();
     if (error || data.session?.user.id !== userId) {
       return privateReadError();

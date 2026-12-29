@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "../lib/privateGpsMode";
 import { getAppleUndoPurchasePhase } from "../lib/appleUndoPurchaseStatus";
 import {
   memo,
@@ -1127,7 +1128,7 @@ const DISCOVER_PROFILES_DETAIL_SELECT =
 
 /** Profil viewer Discover : colonnes plates stables (sports via `profile_sports`, optionnels via merge). */
 const PRIVATE_GPS_PREVIEWS =
-  import.meta.env.MODE === "splove-gps-test";
+  isPrivateGpsEnabled();
 
 const DISCOVER_PRIVATE_DETAIL_SELECT =
   DISCOVER_PROFILES_DETAIL_SELECT.replace(
@@ -1139,7 +1140,7 @@ const DISCOVER_VIEWER_ME_SELECT =
   "id, first_name, city, latitude, longitude, discovery_radius_km, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, birth_date, preferred_age_min, preferred_age_max, gender, looking_for, intent, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, photo_status, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, sport_match_preference";
 
 async function fetchDiscoverViewerProfile(viewerId: string) {
-  if (import.meta.env.MODE === "splove-gps-test") {
+  if (isPrivateGpsEnabled()) {
     const result = await selectProfilesFirstMatch(
       supabase,
       viewerId,
@@ -3866,7 +3867,7 @@ export default function Discover() {
       }
 
       if (
-        import.meta.env.MODE !== "splove-gps-test" &&
+        !isPrivateGpsEnabled() &&
         discoverFiltered.length > 0 &&
         !DISCOVER_BETA_SIMPLE_PIPELINE
       ) {

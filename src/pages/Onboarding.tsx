@@ -1,3 +1,4 @@
+import { isPrivateGpsEnabled } from "../lib/privateGpsMode";
 import { SportPracticeLevelDialog } from "../components/onboarding/SportPracticeLevelDialog";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -2985,7 +2986,7 @@ export default function Onboarding() {
         delete writePayload.id;
 
         const profileWrite =
-          import.meta.env.MODE === "splove-gps-test"
+          isPrivateGpsEnabled()
             ? supabase
                 .from("profiles")
                 .update(writePayload)
@@ -2999,7 +3000,7 @@ export default function Onboarding() {
 
         const profilesRequest = await profileWrite
           .select(
-            import.meta.env.MODE === "splove-gps-test"
+            isPrivateGpsEnabled()
               ? profileUpsertSelect
                   .split(",")
                   .filter((column) => ![
@@ -3050,7 +3051,7 @@ export default function Onboarding() {
         if (
           attempt === 0 &&
           profileError &&
-          import.meta.env.MODE !== "splove-gps-test"
+          !isPrivateGpsEnabled()
         ) {
           const faultyColumn = extractFaultyColumnNameFromPostgrestMessage(profileError.message);
           console.error("[Onboarding submit] upsert/select failure details", {
@@ -3271,7 +3272,7 @@ export default function Onboarding() {
         error: { message?: string } | null;
       }> {
         const { data, error } =
-          import.meta.env.MODE === "splove-gps-test"
+          isPrivateGpsEnabled()
             ? await readOnboardingProfileForCompletion(supabase, authUserId)
             : await supabase
                 .from("profiles")
@@ -3328,7 +3329,7 @@ export default function Onboarding() {
           })
           .eq("id", authUserId)
           .select(
-            import.meta.env.MODE === "splove-gps-test"
+            isPrivateGpsEnabled()
               ? "id, profile_completed, onboarding_completed, onboarding_done, updated_at"
               : "*"
           )
@@ -3339,7 +3340,7 @@ export default function Onboarding() {
           const confirmedRow = patchedRow as unknown as Record<string, unknown>;
 
           effectiveProfileReloadRow =
-            import.meta.env.MODE === "splove-gps-test"
+            isPrivateGpsEnabled()
               ? { ...effectiveProfileReloadRow, ...confirmedRow }
               : confirmedRow;
         }
