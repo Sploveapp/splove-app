@@ -67,3 +67,13 @@
 - Ancien fonctionnement conserve hors mode test.
 - Validation fonctionnelle groupee a venir.
 - Aucun deploiement en production.
+
+## Securisation des lectures GPS inscription
+- Cinq lectures globales adaptees en mode test.
+- Retour de l'upsert sans coordonnees GPS precises.
+- Lecture des coordonnees personnelles via RPC prive.
+- Conditions de moderation photo conservees.
+- Deux erreurs TypeScript corrigees.
+- Compilation finale validee.
+- Validation fonctionnelle inscription encore necessaire.
+- Production et build iOS 14 preserves.

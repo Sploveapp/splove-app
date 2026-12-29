@@ -107,6 +107,7 @@ import { PhotoFlowLog } from "../lib/photoFlowLog";
 import { fetchProfileScreenFields, mergeProfileScreenRowPreservingPhotos } from "../lib/profileScreenHydrate";
 import {
   ensureOnboardingCompletionInProfile,
+  readOnboardingProfileForCompletion,
   fetchProfileAfterOnboardingSubmit,
   mergeProfileRowPreservingCompletion,
   profileReadyForCompletionFlags,
@@ -1690,11 +1691,8 @@ export default function Onboarding() {
       if (inFlight || onboardingSubmitInFlightRef.current || stepAdvanceSaving || photoUploadingSlotIndex !== null) return;
       inFlight = true;
       try {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", userId)
-          .maybeSingle();
+        const { data, error } =
+          await readOnboardingProfileForCompletion(supabase, userId);
         if (cancelled || onboardingSubmitInFlightRef.current || error || !data) return;
         // Ne pas réinjecter un profil inchangé à chaque passage.
         if (
@@ -2989,7 +2987,19 @@ export default function Onboarding() {
             },
             { onConflict: "id" }
           )
-          .select(profileUpsertSelect)
+          .select(
+            import.meta.env.MODE === "splove-gps-test"
+              ? profileUpsertSelect
+                  .split(",")
+                  .filter((column) => ![
+                    "latitude",
+                    "longitude",
+                    "travel_latitude",
+                    "travel_longitude",
+                  ].includes(column.trim()))
+                  .join(", ")
+              : profileUpsertSelect
+          )
           .maybeSingle();
 
         profileError = profilesRequest.error;
@@ -3245,11 +3255,14 @@ export default function Onboarding() {
         row: Record<string, unknown> | null;
         error: { message?: string } | null;
       }> {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", authUserId)
-          .single();
+        const { data, error } =
+          import.meta.env.MODE === "splove-gps-test"
+            ? await readOnboardingProfileForCompletion(supabase, authUserId)
+            : await supabase
+                .from("profiles")
+                .select("*")
+                .eq("id", authUserId)
+                .single();
         profileReloadRow = (data as Record<string, unknown> | null) ?? null;
         return { row: profileReloadRow, error };
       }
@@ -3299,12 +3312,21 @@ export default function Onboarding() {
             updated_at: new Date().toISOString(),
           })
           .eq("id", authUserId)
-          .select("*")
+          .select(
+            import.meta.env.MODE === "splove-gps-test"
+              ? "id, profile_completed, onboarding_completed, onboarding_done, updated_at"
+              : "*"
+          )
           .maybeSingle();
         if (odHealErr) {
           console.error("[Onboarding submit] onboarding_done heal after reload Supabase error (exact)", odHealErr);
-        } else if (patchedRow) {
-          effectiveProfileReloadRow = patchedRow;
+        } else if (patchedRow && typeof patchedRow === "object" && !Array.isArray(patchedRow)) {
+          const confirmedRow = patchedRow as unknown as Record<string, unknown>;
+
+          effectiveProfileReloadRow =
+            import.meta.env.MODE === "splove-gps-test"
+              ? { ...effectiveProfileReloadRow, ...confirmedRow }
+              : confirmedRow;
         }
       }
 

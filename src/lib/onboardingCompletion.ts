@@ -4,6 +4,49 @@ import { profileRowHasCanonicalPhotos } from "./onboardingProfilePhotos";
 import { buildLegalAcceptancePayload } from "./legalDocumentAcceptance";
 import { collectProfileCriticalDataGaps } from "./onboardingDiscoverReadiness";
 import { bothPrimaryPhotosApproved } from "./onboardingPhotoModeration";
+import {
+  PROFILE_UPSERT_ONBOARDING_SELECT_CORE,
+  PROFILE_UPSERT_ONBOARDING_SELECT,
+  ONBOARDING_PROFILE_HYDRATE_TIERS,
+  selectProfilesFirstMatch,
+} from "./profileSelect";
+
+export async function readOnboardingProfileForCompletion(
+  client: SupabaseClient,
+  userId: string,
+) {
+  if (import.meta.env.MODE === "splove-gps-test") {
+    const tiers = ONBOARDING_PROFILE_HYDRATE_TIERS.map(
+      (tier) => Array.from(
+        new Set(
+          (PROFILE_UPSERT_ONBOARDING_SELECT_CORE + ", " + tier)
+            .split(",")
+            .map((column) => column.trim())
+        )
+      ).join(", ")
+    );
+
+    const result = await selectProfilesFirstMatch(
+      client,
+      userId,
+      [
+        ...tiers,
+        PROFILE_UPSERT_ONBOARDING_SELECT,
+        PROFILE_UPSERT_ONBOARDING_SELECT_CORE,
+      ],
+      "Onboarding.privateCompletion",
+    );
+
+    return { data: result.data, error: result.lastError };
+  }
+
+  return client
+    .from("profiles")
+    .select("*")
+    .eq("id", userId)
+    .maybeSingle();
+}
+
 
 export type OnboardingCompletionWriteResult = {
   row: Record<string, unknown> | null;
@@ -32,11 +75,8 @@ export async function ensureOnboardingCompletionInProfile(
   source: string,
   options?: { writeLegalAcceptance?: boolean },
 ): Promise<OnboardingCompletionWriteResult> {
-  const { data: stored, error: readErr } = await client
-    .from("profiles")
-    .select("*")
-    .eq("id", userId)
-    .maybeSingle();
+  const { data: stored, error: readErr } =
+    await readOnboardingProfileForCompletion(client, userId);
 
   if (readErr) {
     return { row: null, error: readErr };
@@ -99,11 +139,8 @@ export async function fetchProfileAfterOnboardingSubmit(
 ): Promise<Record<string, unknown> | null> {
   // L'audit Discover utilise aussi ville, coordonnées, rayon et niveaux sportifs.
   // Une projection partielle produirait de faux champs manquants après la validation.
-  const { data, error } = await client
-    .from("profiles")
-    .select("*")
-    .eq("id", userId)
-    .maybeSingle();
+  const { data, error } =
+    await readOnboardingProfileForCompletion(client, userId);
   const row = error ? null : (data ?? null) as Record<string, unknown> | null;
   OnboardingFlowLog.profileAfterSubmit({
     userId,
