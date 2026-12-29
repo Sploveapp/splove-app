@@ -16,6 +16,12 @@ export default defineConfig(({ mode }) => {
       buildStart() {
         const url = env.VITE_SUPABASE_URL?.trim()
         const key = env.VITE_SUPABASE_ANON_KEY?.trim()
+        if (
+          mode === 'splove-gps-test' &&
+          (url !== 'https://mdutrpmgxxbisjhaygzh.supabase.co' || !key)
+        ) {
+          throw new Error('GPS test: serveur non autorise')
+        }
         if (!url || !key) {
           this.warn(
             '[splove] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY absents au build — ' +

@@ -102,3 +102,15 @@
 - Nouvelle inscription validee dans Safari.
 - Production et build iOS 14 inchanges.
 - Cas du profil absent et iOS natif restent a valider.
+
+## Validation iOS native - 17h57
+
+- Application isolee SPLove GPS Test.
+- Serveur Supabase Test confirme.
+- Verrous DEV incompatibles avec iOS corriges.
+- Connexion Linda4 validee sur iPhone 17 Pro.
+- Move affiche : A 5 km maximum.
+- HTTP 403 user_engagement non bloquant pour Move, a examiner.
+- Inscription native et Destination non validees.
+- Configuration Xcode de test non transferee.
+- Production et build soumis a Apple preserves.

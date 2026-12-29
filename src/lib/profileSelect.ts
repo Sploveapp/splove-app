@@ -491,9 +491,7 @@ export async function selectProfilesFirstMatch(
     const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
 
     if (
-      !import.meta.env.DEV ||
-      !host.endsWith(".supabase.co") ||
-      host === "qkcmtnhkfhxnfsbybugf.supabase.co"
+      host !== "mdutrpmgxxbisjhaygzh.supabase.co"
     ) {
       return privateReadError();
     }

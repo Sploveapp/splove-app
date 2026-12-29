@@ -45,7 +45,7 @@ function logDiscoverFeedSupabaseError(
 export async function fetchDiscoverFeedAlive(
   limit: number,
   viewerId: string,
-  privateGps = import.meta.env.DEV && import.meta.env.MODE === "splove-gps-test",
+  privateGps = import.meta.env.MODE === "splove-gps-test",
 ): Promise<{
   rows: DiscoverFeedRow[];
   source: "rpc";
@@ -56,10 +56,8 @@ export async function fetchDiscoverFeedAlive(
     const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
 
     if (
-      !import.meta.env.DEV ||
       import.meta.env.MODE !== "splove-gps-test" ||
-      !host.endsWith(".supabase.co") ||
-      host === "qkcmtnhkfhxnfsbybugf.supabase.co"
+      host !== "mdutrpmgxxbisjhaygzh.supabase.co"
     ) {
       throw new Error("Private GPS test requires SPLove Test");
     }
