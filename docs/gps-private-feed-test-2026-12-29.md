@@ -123,3 +123,10 @@
 - Compilation TypeScript validee.
 - Move fonctionne dans Safari sans cette requete.
 - Production inchangee.
+
+## Validation inscription native iOS
+
+- Nouveau compte Linda iOS Test.
+- Inscription complete sur iPhone 17 Pro confirmee.
+- Acces a Move et distances approximatives confirmes.
+- Production non modifiee.
