@@ -26,3 +26,15 @@
 - Validation iOS native encore necessaire.
 - Aucun deploiement en production.
 - Build iOS 14 preserve.
+
+## Validation lecture GPS personnelle - 13h44
+
+- Raccordement de profileSelect au RPC prive.
+- Compilation TypeScript validee.
+- Requetes HTTP 200 dans Profil et Move.
+- Temps de reponse observes : 55 a 145 ms.
+- Linda3 toujours visible dans Move.
+- Affichage approximatif conserve.
+- Validation Safari sur SPLove Test.
+- Anciens acces GPS encore presents ailleurs.
+- Production et build iOS 14 inchanges.

@@ -471,10 +471,52 @@ export async function selectProfilesFirstMatch(
   usedSelect: string | null;
   lastError: { code?: string; message?: string } | null;
 }> {
+  const privateGps = import.meta.env.MODE === "splove-gps-test";
+
+  const privateFields = new Set([
+    "latitude", "longitude",
+    "travel_latitude", "travel_longitude",
+  ]);
+
+  const privateReadError = () => ({
+    data: null,
+    usedSelect: null,
+    lastError: {
+      code: "PRIVATE_GPS_READ_FAILED",
+      message: "Private location unavailable",
+    },
+  });
+
+  if (privateGps) {
+    const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
+
+    if (
+      !import.meta.env.DEV ||
+      !host.endsWith(".supabase.co") ||
+      host === "qkcmtnhkfhxnfsbybugf.supabase.co"
+    ) {
+      return privateReadError();
+    }
+
+    const { data, error } = await client.auth.getSession();
+    if (error || data.session?.user.id !== userId) {
+      return privateReadError();
+    }
+  }
+
   for (const select of selectTiers) {
+    const columns = select.split(",").map((c) => c.trim());
+    const locationColumns = privateGps
+      ? columns.filter((c) => privateFields.has(c))
+      : [];
+
+    const safeSelect = privateGps
+      ? columns.filter((c) => !privateFields.has(c)).join(", ")
+      : select;
+
     const { data, error } = await client
       .from("profiles")
-      .select(select)
+      .select(safeSelect)
       .eq("id", userId)
       .maybeSingle();
 
@@ -504,6 +546,36 @@ export async function selectProfilesFirstMatch(
     }
     if (data) {
       const row = data as unknown as Record<string, unknown>;
+      if (privateGps && locationColumns.length > 0) {
+        const { data: location, error: locationError } =
+          await client.rpc("splove_get_my_private_location");
+
+        if (
+          locationError ||
+          !location ||
+          typeof location !== "object" ||
+          Array.isArray(location)
+        ) {
+          return privateReadError();
+        }
+
+        const { data: sessionData, error: sessionError } =
+          await client.auth.getSession();
+
+        if (sessionError || sessionData.session?.user.id !== userId) {
+          return privateReadError();
+        }
+
+        for (const field of locationColumns) {
+          const value = location[field];
+          if (value !== null &&
+              (typeof value !== "number" || !Number.isFinite(value))) {
+            return privateReadError();
+          }
+          row[field] = value;
+        }
+      }
+
       const includesLegal =
         select.includes("accepted_terms_version") &&
         select.includes("accepted_privacy_version");
