@@ -1,5 +1,5 @@
 import { BETA_MODE } from "../constants/beta";
-import { hasFiniteDiscoverCoordinates, isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
+import { hasDiscoverCandidateGps, isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
 
 /**
  * TEMPORAIRE — pipeline Discover simplifié (stabilité bêta).
@@ -67,7 +67,7 @@ export function isOutsideDiscoverRadius(
 }
 
 export function candidateHasDiscoverGps(p: { latitude?: unknown; longitude?: unknown }): boolean {
-  return hasFiniteDiscoverCoordinates(p);
+  return hasDiscoverCandidateGps(p);
 }
 
 const DISCOVER_FREE_VISIBILITY_HOURS = 24;

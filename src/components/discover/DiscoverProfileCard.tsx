@@ -64,6 +64,8 @@ export type DiscoverProfileCardModel = {
   photo_5_url?: string | null;
   profile_sports?: { level?: string | null; sports: { label: string | null; slug?: string | null } | null }[];
   distanceKm?: number | null;
+  gps_ready?: boolean | null;
+  distance_approx_km?: number | null;
   /** Clés vivantes — alignées sur Discover.tsx */
   commonSportsCount: number;
   discover_reasons: string[];
@@ -175,6 +177,11 @@ export const DiscoverProfileCard = memo(function DiscoverProfileCard({
   });
   const locLines = buildDiscoverLocationLines({
     distanceKm: profile.distanceKm ?? null,
+    distanceUpperBoundLabel:
+      profile.gps_ready === true &&
+      typeof profile.distance_approx_km === "number"
+        ? t("discover.distance_upper_bound", { km: profile.distance_approx_km })
+        : undefined,
     viewerCity,
     profileCity: profileCityPretty,
     labels: {

@@ -1,3 +1,4 @@
+import { isPrivateDiscoverCandidate } from "./discoverPrivateGps";
 import { isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
 import { bothPrimaryPhotosApproved } from "./onboardingPhotoModeration";
 import { hasValidSportPracticeLevel } from "./sportPracticeLevel";
@@ -240,9 +241,17 @@ export function computeStrictCompletionFlags(
 export function getDiscoverFeedIntegrityExclusionReasons(
   profileRow: Record<string, unknown>,
   profileSportsRowCount = 0,
+  privateCandidate = false,
 ): string[] {
   const reasons: string[] = [];
   for (const gap of collectProfileCriticalDataGaps(profileRow, profileSportsRowCount)) {
+    if (
+      privateCandidate &&
+      isPrivateDiscoverCandidate(profileRow) &&
+      ["latitude", "longitude", "discovery_radius_km"].includes(gap)
+    ) {
+      continue;
+    }
     reasons.push(`missing_${gap}`);
   }
   for (const gap of collectOnboardingFlagGaps(profileRow)) {
@@ -252,6 +261,15 @@ export function getDiscoverFeedIntegrityExclusionReasons(
     reasons.push("ghost_profile_completed_flag");
   }
   return reasons;
+}
+
+export function getDiscoverCandidateIntegrityExclusionReasons(
+  profileRow: Record<string, unknown>,
+  profileSportsRowCount = 0,
+): string[] {
+  return getDiscoverFeedIntegrityExclusionReasons(
+    profileRow, profileSportsRowCount, true,
+  );
 }
 
 export function isDiscoverFeedProfileIntegrityOk(

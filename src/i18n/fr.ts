@@ -843,6 +843,7 @@ const fr = {
   "discover.ready_to_suggest": "prêt·e à lancer une sortie ?",
   "discover.real_outing_intent": "Envie d'une vraie sortie.",
   "discover.zone_hint": "Indication zone",
+  "discover.distance_upper_bound": "À {{km}} km maximum",
   "discover.same_sector": "Dans ton secteur",
   "discover.nearby_area_hint": "Secteur voisin du vôtre (indication profil)",
   "discover.two_sectors_hint": "Deux secteurs — à cadrer sur un créneau commun",

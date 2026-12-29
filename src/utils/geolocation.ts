@@ -24,6 +24,7 @@ function sameCity(a: string | null | undefined, b: string | null | undefined): b
  */
 export function buildDiscoverLocationLines(opts: {
   distanceKm: number | null | undefined;
+  distanceUpperBoundLabel?: string;
   viewerCity: string | null;
   profileCity: string | null;
   labels?: {
@@ -31,7 +32,7 @@ export function buildDiscoverLocationLines(opts: {
     zoneHintPrefix?: string;
   };
 }): { line1: string | null; line2: string | null } {
-  const dist = formatDiscoverDistanceLabel(opts.distanceKm);
+  const dist = opts.distanceUpperBoundLabel ?? formatDiscoverDistanceLabel(opts.distanceKm);
   const city =
     opts.profileCity != null ? formatCityDisplay(opts.profileCity) || null : null;
   if (dist) {

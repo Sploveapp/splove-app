@@ -1,3 +1,5 @@
+import { isPrivateDiscoverCandidate } from "../lib/discoverPrivateGps";
+
 /**
  * Rayon Discover SPLove — valeurs fixes produit (km).
  *
@@ -57,6 +59,18 @@ export function hasFiniteDiscoverCoordinates(p: {
   return toNum(p.latitude) != null && toNum(p.longitude) != null;
 }
 
+export function hasDiscoverCandidateGps(p: {
+  latitude?: unknown;
+  longitude?: unknown;
+  gps_ready?: unknown;
+  distance_approx_km?: unknown;
+}): boolean {
+  if ("gps_ready" in p || "distance_approx_km" in p) {
+    return isPrivateDiscoverCandidate(p);
+  }
+  return hasFiniteDiscoverCoordinates(p);
+}
+
 /**
  * Liste Discover : exclusion absolue des profils sans lat/lng valides (état + rendu).
  * Logs DEV : candidat exclu avec raison.
@@ -66,7 +80,7 @@ export function takeDiscoverProfilesWithValidGps<
 >(list: readonly T[]): T[] {
   const out: T[] = [];
   for (const p of list) {
-    if (hasFiniteDiscoverCoordinates(p)) {
+    if (hasDiscoverCandidateGps(p)) {
       out.push(p);
       continue;
     }

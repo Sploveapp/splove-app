@@ -8,10 +8,10 @@ import {
 } from "@/lib/sportMatchPreference";
 import { encodeDiscoverScoringReason } from "@/lib/discoverScoringReasons";
 import { BETA_MODE } from "../constants/beta";
-import { hasFiniteDiscoverCoordinates, isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
+import { hasDiscoverCandidateGps, isValidDiscoveryRadiusKm } from "../constants/discoverGeo";
 import { asAgePreferenceScalar, isReciprocalAgeDiscoverMatch } from "../lib/profileAge";
 import { normalizePrimaryLocalityLabel } from "../lib/formatCityDisplay";
-import { getDiscoverFeedIntegrityExclusionReasons } from "../lib/onboardingDiscoverReadiness";
+import { getDiscoverFeedIntegrityExclusionReasons, getDiscoverCandidateIntegrityExclusionReasons } from "../lib/onboardingDiscoverReadiness";
 import {
   discoverPipelineScoringZero,
   DISCOVER_PIPELINE_AUDIT,
@@ -627,7 +627,7 @@ export function runDiscoverScoring<T extends DiscoverProfile>(
     const excludedReasons: string[] = [];
     const diagExtra: Record<string, unknown> = {};
     if (!candidate?.id || candidate.id === ctx.viewerId) excludedReasons.push("self");
-    const candidateIntegrity = getDiscoverFeedIntegrityExclusionReasons(
+    const candidateIntegrity = getDiscoverCandidateIntegrityExclusionReasons(
       candidate as Record<string, unknown>,
     );
     if (candidateIntegrity.length > 0) {
@@ -642,7 +642,7 @@ export function runDiscoverScoring<T extends DiscoverProfile>(
     if (ctx.likedIds.has(candidate.id)) excludedReasons.push("already liked");
     if (ctx.matchedIds.has(candidate.id)) excludedReasons.push("already matched");
     if (ctx.blockedIds?.has(candidate.id)) excludedReasons.push("blocked");
-    if (!hasFiniteDiscoverCoordinates(candidate)) {
+    if (!hasDiscoverCandidateGps(candidate)) {
       excludedReasons.push("missing_candidate_gps");
       diagExtra.candidate_latitude = (candidate as { latitude?: unknown }).latitude ?? null;
       diagExtra.candidate_longitude = (candidate as { longitude?: unknown }).longitude ?? null;

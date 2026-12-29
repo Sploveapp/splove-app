@@ -45,13 +45,26 @@ function logDiscoverFeedSupabaseError(
 export async function fetchDiscoverFeedAlive(
   limit: number,
   viewerId: string,
-  privateGps = false,
+  privateGps = import.meta.env.DEV && import.meta.env.MODE === "splove-gps-test",
 ): Promise<{
   rows: DiscoverFeedRow[];
   source: "rpc";
   error: string | null;
   errorMeta: DiscoverFeedFetchErrorMeta | null;
 }> {
+  if (privateGps) {
+    const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
+
+    if (
+      !import.meta.env.DEV ||
+      import.meta.env.MODE !== "splove-gps-test" ||
+      !host.endsWith(".supabase.co") ||
+      host === "qkcmtnhkfhxnfsbybugf.supabase.co"
+    ) {
+      throw new Error("Private GPS test requires SPLove Test");
+    }
+  }
+
   const rpc = privateGps
     ? "splove_discover_private_feed"
     : "get_discover_feed_alive";

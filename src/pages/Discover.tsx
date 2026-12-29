@@ -34,6 +34,7 @@ import {
   type BlockExclusionDetail,
 } from "../services/blocks.service";
 import { fetchDiscoverFeedAlive } from "../lib/discoverFeedFetch";
+import { buildPrivateDiscoverDistanceById } from "../lib/discoverPrivateGps";
 import { moveDebug, moveDebugSupabaseError } from "../lib/moveDebug";
 import {
   discoverPipelineExclusions,
@@ -59,7 +60,7 @@ import {
 } from "../lib/discoverCardCopy";
 import { buildDiscoverScore, computeReliabilityScore, getReliabilityUiHints } from "../lib/discoverScore";
 import { runDiscoverScoring } from "../services/discoverScoring.service";
-import { getDiscoverFeedIntegrityExclusionReasons } from "../lib/onboardingDiscoverReadiness";
+import { getDiscoverCandidateIntegrityExclusionReasons } from "../lib/onboardingDiscoverReadiness";
 import { buildDiscoverLocationLines, formatViewerRadiusLabel } from "../utils/geolocation";
 import { formatCityDisplay } from "../lib/formatCityDisplay";
 import { hasSharedPlace } from "../lib/sharedPlaceTeaser";
@@ -195,7 +196,7 @@ import { tryCompletePendingReferral } from "../services/referral.service";
 import { trackEvent, getAbVariant, SECOND_CHANCE_COPY_TEST } from "../lib/analytics";
 import {
   buildDiscoverSearchViewer,
-  hasFiniteDiscoverCoordinates,
+  hasDiscoverCandidateGps,
   normalizeDiscoveryRadiusKm,
   takeDiscoverProfilesWithValidGps,
   viewerHasDiscoverSearchCoords,
@@ -258,6 +259,8 @@ type Profile = {
   }[];
   profile_completed?: boolean | null;
   last_active_at?: string | null;
+  gps_ready?: boolean | null;
+  distance_approx_km?: number | null;
   latitude?: number | null;
   longitude?: number | null;
   lat?: number | null;
@@ -631,6 +634,11 @@ function DiscoverProfileDetailPreview({
             });
             const locPv = buildDiscoverLocationLines({
               distanceKm: profile.distanceKm,
+              distanceUpperBoundLabel:
+                profile.gps_ready === true &&
+                typeof profile.distance_approx_km === "number"
+                  ? t("discover.distance_upper_bound", { km: profile.distance_approx_km })
+                  : undefined,
               viewerCity: myCity,
               profileCity: profile.city ?? null,
               labels: {
@@ -1076,7 +1084,7 @@ const DiscoverStackSilhouette = memo(function DiscoverStackSilhouette({
     layer,
   ]);
 
-  if (!hasFiniteDiscoverCoordinates(profile)) {
+  if (!hasDiscoverCandidateGps(profile)) {
     if (import.meta.env.DEV) {
       console.warn("[Discover GPS] DiscoverStackSilhouette_guard", {
         candidate_profile_id: profile.id,
@@ -1511,7 +1519,7 @@ const DiscoverSwipeCard = memo(function DiscoverSwipeCard({
     }
   }
 
-  if (!hasFiniteDiscoverCoordinates(profile)) {
+  if (!hasDiscoverCandidateGps(profile)) {
     if (import.meta.env.DEV) {
       console.warn("[Discover GPS] DiscoverSwipeCard_guard", {
         candidate_profile_id: profile.id,
@@ -2527,7 +2535,7 @@ export default function Discover() {
 
     const fromFeed = profiles.find((p) => p.id === requestedProfileId) ?? null;
     if (fromFeed) {
-      if (!hasFiniteDiscoverCoordinates(fromFeed)) return;
+      if (!hasDiscoverCandidateGps(fromFeed)) return;
       setDiscoverMenuProfileId(null);
       setPreviewProfile(fromFeed);
       console.log("DISCOVER_SELECTED_PROFILE", fromFeed.id);
@@ -2621,7 +2629,7 @@ export default function Discover() {
           console.warn("[Discover] openProfileFromNavigation: profil introuvable", requestedProfileId, candRes.error?.message);
           return;
         }
-        if (!hasFiniteDiscoverCoordinates(p)) {
+        if (!hasDiscoverCandidateGps(p)) {
           console.warn("[Discover] openProfileFromNavigation: candidat sans GPS — aperçu ignoré", {
             profile_id: requestedProfileId,
           });
@@ -3230,7 +3238,7 @@ export default function Discover() {
           vibe_label: row.vibe_label,
           feed_reason: row.feed_reason,
         }))
-        .filter((p) => hasFiniteDiscoverCoordinates(p));
+        .filter((p) => hasDiscoverCandidateGps(p));
       moveDebug("profiles_before_filters", {
         source: feedResult.source,
         count: profilesFromRpc.length,
@@ -3273,17 +3281,17 @@ export default function Discover() {
         });
       }
 
-      let raw: Profile[] = profilesFromRpc.filter((p) => hasFiniteDiscoverCoordinates(p));
+      let raw: Profile[] = profilesFromRpc.filter((p) => hasDiscoverCandidateGps(p));
       {
         const before = raw;
         raw = raw.filter((p) => {
-          const reasons = getDiscoverFeedIntegrityExclusionReasons(
+          const reasons = getDiscoverCandidateIntegrityExclusionReasons(
             p as unknown as Record<string, unknown>,
           );
           return reasons.length === 0;
         });
         discoverDevPipelineDiff(before, raw, "exclude_ghost_inconsistent_profile", (p) => {
-          const reasons = getDiscoverFeedIntegrityExclusionReasons(
+          const reasons = getDiscoverCandidateIntegrityExclusionReasons(
             p as unknown as Record<string, unknown>,
           );
           return reasons.length > 0 ? reasons.join(";") : "missing required field";
@@ -3363,8 +3371,13 @@ export default function Discover() {
       const useClientDiscoverDistances =
         DISCOVER_BETA_SIMPLE_PIPELINE ||
         (meProfile.travel_location_enabled === true && destinationEntitled);
+      const usePrivateDistances = raw.some(
+        (p) => "gps_ready" in p || "distance_approx_km" in p,
+      );
       const distById =
-        raw.length > 0
+        usePrivateDistances
+          ? buildPrivateDiscoverDistanceById(raw)
+          : raw.length > 0
           ? useClientDiscoverDistances
             ? buildClientDiscoverDistanceById(searchViewer, raw)
             : await fetchProfileDistancesOptional(raw.map((p) => p.id))
@@ -3382,7 +3395,7 @@ export default function Discover() {
         raw = raw.filter((p) => {
           if (!p?.id || !isValidProfileId(p.id)) return false;
           if (p.id === currentUserId) return false;
-          if (!hasFiniteDiscoverCoordinates(p)) return false;
+          if (!hasDiscoverCandidateGps(p)) return false;
           return true;
         });
         discoverDevPipelineDiff(before, raw, "sanity_valid_id_not_self", (p) =>
@@ -3823,7 +3836,7 @@ export default function Discover() {
       }
 
       const safe = discoverOrdered.filter(
-        (p) => p?.id && isValidProfileId(p.id) && hasFiniteDiscoverCoordinates(p),
+        (p) => p?.id && isValidProfileId(p.id) && hasDiscoverCandidateGps(p),
       );
       const slice = safe.slice(0, DISCOVER_DISPLAY_LIMIT);
       resultCount = slice.length;
@@ -4131,7 +4144,7 @@ export default function Discover() {
 
   function handleViewProfileFromSuggestion(p: ProfileWithAffinity) {
     if (!isValidProfileId(p.id)) return;
-    if (!hasFiniteDiscoverCoordinates(p)) return;
+    if (!hasDiscoverCandidateGps(p)) return;
     setPreviewProfile(p);
   }
 

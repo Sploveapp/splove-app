@@ -832,6 +832,7 @@ const en = {
   "discover.ready_to_suggest": "ready to suggest an outing?",
   "discover.real_outing_intent": "ready for a real outing.",
   "discover.zone_hint": "Area hint",
+  "discover.distance_upper_bound": "Within {{km}} km",
   "discover.same_sector": "In your area",
   "discover.nearby_area_hint": "Nearby area to yours (profile hint)",
   "discover.two_sectors_hint": "Two areas — align on a common time slot",
