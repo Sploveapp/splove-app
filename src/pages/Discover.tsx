@@ -4590,15 +4590,24 @@ export default function Discover() {
     }
   }
 
+  const scrollableEmptyState =
+    !showMoveSkeleton && feedReady && !errorMessage &&
+    (profilesCardStack.length === 0 || viewerGeoBlocked);
+
   return (
     <div
       data-move-layout-root
+      data-move-empty={scrollableEmptyState ? "true" : undefined}
       className={`flex min-h-0 flex-1 flex-col bg-app-bg font-sans${
-        canRenderFeedCards ? " overflow-hidden" : ""
+        canRenderFeedCards
+          ? " overflow-hidden"
+          : scrollableEmptyState
+            ? " overflow-y-auto overscroll-contain"
+            : ""
       }`}
     >
       <main
-        className={`splove-move-column mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col px-2 pt-0 sm:px-3 ${
+        className={`splove-move-column mx-auto flex ${scrollableEmptyState ? "min-h-full flex-[1_0_auto]" : "min-h-0 flex-1"} w-full max-w-md flex-col px-2 pt-0 sm:px-3 ${
           currentUserId && !errorMessage && !loading && !viewerGeoBlocked
             ? "pb-0"
             : "pb-10"
@@ -4833,7 +4842,7 @@ export default function Discover() {
             ) : null}
 
             {feedReady && !errorMessage && (profilesCardStack.length === 0 || viewerGeoBlocked) ? (
-              <div className="flex min-h-[min(50dvh,420px)] flex-1 items-center justify-center">
+              <div className="flex min-h-[min(50dvh,420px)] flex-[1_0_auto] items-center justify-center py-3">
                 <EmptyDiscoverState
                   variant={
                     viewerGeoBlocked
