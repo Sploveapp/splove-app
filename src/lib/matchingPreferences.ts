@@ -45,13 +45,18 @@ function lookingForCanonical(raw: string | null | undefined): "femme" | "homme" 
  * La préférence `looking_for` accepte-t-elle le genre affiché sur le profil cible ?
  */
 function lookingForAcceptsGender(lookingFor: string | null | undefined, targetGender: string | null | undefined): boolean {
-  const want = lookingForCanonical(lookingFor);
   const gen = genderCanonical(targetGender);
-  if (!want || !gen) return false;
-  if (want === "tous") return true;
-  if (want === "femme") return gen === "femme";
-  if (want === "homme") return gen === "homme";
-  return false;
+  if (!gen) return false;
+
+  const preferences = (lookingFor ?? "")
+    .split(",")
+    .map(lookingForCanonical);
+
+  return preferences.some((want) =>
+    want === "tous" ||
+    (want === "femme" && gen === "femme") ||
+    (want === "homme" && gen === "homme")
+  );
 }
 
 /**

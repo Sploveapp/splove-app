@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useLikesReceived } from "../hooks/useLikesReceived";
 import { LikesYouProfileCard } from "../components/LikesYouProfileCard";
+import { ProfilePhotoViewerModal } from "../components/ProfilePhotoViewerModal";
 import { ReportModal } from "../components/ReportModal";
 import { ReportPhotoModal } from "../components/ReportPhotoModal";
 import { VerifiedBadge } from "../components/VerifiedBadge";
@@ -433,6 +434,23 @@ function LikesYouProfilePreviewModal({
   );
   const primaryPhoto = primaryPhotoState.displaySrc ?? "";
   const secondaryPhoto = secondaryPhotoState.displaySrc ?? "";
+
+  const [previewPhotoIndex, setPreviewPhotoIndex] =
+    useState<number | null>(null);
+
+  const previewGalleryRefs = useMemo(
+    () => [...new Set(
+      [primaryPhotoState.photoRaw, secondaryPhotoState.photoRaw]
+        .filter((ref): ref is string => typeof ref === "string" && ref.length > 0),
+    )],
+    [primaryPhotoState.photoRaw, secondaryPhotoState.photoRaw],
+  );
+
+  function openPreviewPhoto(raw: string | null | undefined) {
+    if (!raw) return;
+    const index = previewGalleryRefs.indexOf(raw);
+    if (index >= 0) setPreviewPhotoIndex(index);
+  }
   const sports = (profile.profile_sports ?? [])
     .map((ps) => ps.sports?.label ?? "")
     .filter((x): x is string => Boolean(x))
@@ -473,6 +491,7 @@ function LikesYouProfilePreviewModal({
   ]);
 
   return (
+    <>
     <div
       className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 p-4 sm:items-center"
       role="presentation"
@@ -488,6 +507,13 @@ function LikesYouProfilePreviewModal({
         <div className="grid h-44 grid-cols-2 gap-0.5" style={{ background: APP_BORDER }}>
           <div className="relative min-h-0" style={{ background: APP_BORDER }}>
             {primaryPhoto ? (
+              <button
+                type="button"
+                className="absolute inset-0 h-full w-full cursor-zoom-in"
+                aria-label={t("view_photo")}
+                disabled={!primaryPhotoState.photoRaw}
+                onClick={() => openPreviewPhoto(primaryPhotoState.photoRaw)}
+              >
               <img
                 src={primaryPhoto}
                 alt=""
@@ -521,6 +547,7 @@ function LikesYouProfilePreviewModal({
                   primaryPhotoState.onImageError();
                 }}
               />
+              </button>
             ) : (
               <div className="absolute inset-0 flex items-center justify-center" style={{ background: APP_BORDER }}>
                 <IconProfileAvatarPlaceholder className="text-app-muted/80" size={56} />
@@ -529,6 +556,13 @@ function LikesYouProfilePreviewModal({
           </div>
           <div className="relative min-h-0" style={{ background: APP_BORDER }}>
             {secondaryPhoto ? (
+              <button
+                type="button"
+                className="absolute inset-0 h-full w-full cursor-zoom-in"
+                aria-label={t("view_photo")}
+                disabled={!secondaryPhotoState.photoRaw}
+                onClick={() => openPreviewPhoto(secondaryPhotoState.photoRaw)}
+              >
               <img
                 src={secondaryPhoto}
                 alt=""
@@ -562,6 +596,7 @@ function LikesYouProfilePreviewModal({
                   secondaryPhotoState.onImageError();
                 }}
               />
+              </button>
             ) : (
               <div className="absolute inset-0 flex items-center justify-center" style={{ background: APP_BORDER }}>
                 <span className="text-[11px] font-medium" style={{ color: APP_TEXT_MUTED }}>
@@ -649,5 +684,17 @@ function LikesYouProfilePreviewModal({
         </div>
       </div>
     </div>
+
+    {previewPhotoIndex !== null ? (
+      <ProfilePhotoViewerModal
+        isOpen={true}
+        onClose={() => setPreviewPhotoIndex(null)}
+        rawRefs={previewGalleryRefs}
+        initialIndex={previewPhotoIndex}
+        nameForAlt={profile.first_name?.trim() || null}
+        profilePhotoFields={profile}
+      />
+    ) : null}
+    </>
   );
 }
