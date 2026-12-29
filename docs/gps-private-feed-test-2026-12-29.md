@@ -114,3 +114,12 @@
 - Inscription native et Destination non validees.
 - Configuration Xcode de test non transferee.
 - Production et build soumis a Apple preserves.
+
+## Suppression de la requete engagement superflue
+
+- HTTP 403 user_engagement identifie.
+- Permissions serveur conservees.
+- Requete desactivee uniquement en mode GPS test.
+- Compilation TypeScript validee.
+- Move fonctionne dans Safari sans cette requete.
+- Production inchangee.

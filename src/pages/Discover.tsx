@@ -3865,7 +3865,11 @@ export default function Discover() {
         });
       }
 
-      if (discoverFiltered.length > 0 && !DISCOVER_BETA_SIMPLE_PIPELINE) {
+      if (
+        import.meta.env.MODE !== "splove-gps-test" &&
+        discoverFiltered.length > 0 &&
+        !DISCOVER_BETA_SIMPLE_PIPELINE
+      ) {
         const candidateIds = discoverFiltered.map((p) => p.id).filter(Boolean);
         const { data: engagementRows, error: engagementError } = await supabase
           .from("user_engagement")
