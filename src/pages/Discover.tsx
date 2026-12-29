@@ -1125,6 +1125,15 @@ const DISCOVER_PROFILES_DETAIL_SELECT =
   "id, first_name, birth_date, created_at, updated_at, last_active_at, gender, looking_for, intent, sport_feeling, sport_phrase, height_cm, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, avatar_url, main_photo_url, city, latitude, longitude, travel_location_enabled, travel_city, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, onboarding_sports_with_level_count, is_photo_verified, photo_status, is_active_mode, sport_practice_type, profile_sports(sport_id, level, sports(id, label, slug))";
 
 /** Profil viewer Discover : colonnes plates stables (sports via `profile_sports`, optionnels via merge). */
+const PRIVATE_GPS_PREVIEWS =
+  import.meta.env.MODE === "splove-gps-test";
+
+const DISCOVER_PRIVATE_DETAIL_SELECT =
+  DISCOVER_PROFILES_DETAIL_SELECT.replace(
+    ", latitude, longitude, travel_location_enabled, travel_city",
+    "",
+  ) + ", is_active, is_paused, is_banned, deleted_at";
+
 const DISCOVER_VIEWER_ME_SELECT =
   "id, first_name, city, latitude, longitude, discovery_radius_km, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, birth_date, preferred_age_min, preferred_age_max, gender, looking_for, intent, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, photo_status, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, sport_match_preference";
 
@@ -1157,19 +1166,56 @@ async function buildAffinityProfileForRewind(input: {
   mySportMatchKeys: Set<string>;
   destinationEntitled: boolean;
 }): Promise<ProfileWithAffinity | null> {
+  if (PRIVATE_GPS_PREVIEWS) {
+    const host = new URL(import.meta.env.VITE_SUPABASE_URL).hostname;
+    if (
+      !import.meta.env.DEV ||
+      !host.endsWith(".supabase.co") ||
+      host === "qkcmtnhkfhxnfsbybugf.supabase.co"
+    ) return null;
+
+    const { data, error } = await supabase.auth.getSession();
+    if (error || data.session?.user.id !== input.currentUserId) {
+      return null;
+    }
+
+    if (input.targetId === input.currentUserId) return null;
+
+    const blocked = await supabase.rpc("is_blocked_with", {
+      p_other_user_id: input.targetId,
+    });
+
+    if (blocked.error || blocked.data !== false) return null;
+  }
+
   const { data: p, error } = await supabase
     .from("profiles")
-    .select(DISCOVER_PROFILES_DETAIL_SELECT)
+    .select(PRIVATE_GPS_PREVIEWS
+      ? DISCOVER_PRIVATE_DETAIL_SELECT
+      : DISCOVER_PROFILES_DETAIL_SELECT)
     .eq("id", input.targetId)
     .maybeSingle();
   if (error || !p) return null;
+  if (PRIVATE_GPS_PREVIEWS) {
+    const row = p as unknown as Record<string, unknown>;
+    if (
+      row.profile_completed !== true ||
+      row.is_active !== true ||
+      row.is_paused === true ||
+      row.is_banned === true ||
+      row.deleted_at != null
+    ) return null;
+  }
+
   const pRow = p as unknown as Profile;
   const geoOpts: DiscoverSearchLocationOptions = { destinationEntitled: input.destinationEntitled };
   const searchViewer = buildDiscoverSearchViewer(input.meProfile, geoOpts);
   const useClientDistances =
     DISCOVER_BETA_SIMPLE_PIPELINE ||
     (input.meProfile.travel_location_enabled === true && input.destinationEntitled);
-  const distById = useClientDistances
+  const distById = PRIVATE_GPS_PREVIEWS
+    ? new Map<string, number | null>()
+    : useClientDistances
     ? buildClientDiscoverDistanceById(searchViewer ?? input.meProfile, [
         { id: input.targetId, latitude: pRow.latitude, longitude: pRow.longitude },
       ])
@@ -2534,7 +2580,7 @@ export default function Discover() {
     handledPreviewNavKeyRef.current = location.key;
 
     const fromFeed = profiles.find((p) => p.id === requestedProfileId) ?? null;
-    if (fromFeed) {
+    if (fromFeed && !PRIVATE_GPS_PREVIEWS) {
       if (!hasDiscoverCandidateGps(fromFeed)) return;
       setDiscoverMenuProfileId(null);
       setPreviewProfile(fromFeed);
@@ -2546,6 +2592,26 @@ export default function Discover() {
     void (async () => {
       try {
         const viewerAuthId = user?.id ?? currentUserId;
+
+        if (PRIVATE_GPS_PREVIEWS) {
+          const enriched = await buildAffinityProfileForRewind({
+            currentUserId: viewerAuthId,
+            targetId: requestedProfileId,
+            meProfile: (profile as Profile | null) ?? {
+              id: viewerAuthId,
+              first_name: null,
+            },
+            mySportMatchKeys,
+            destinationEntitled: false,
+          });
+
+          if (!cancelled && enriched) {
+            setDiscoverMenuProfileId(null);
+            setPreviewProfile(enriched);
+          }
+          return;
+        }
+
         const [meRes, meSportsRes, candRes] = await Promise.all([
           supabase.from("profiles").select(DISCOVER_VIEWER_ME_SELECT).eq("id", viewerAuthId).maybeSingle(),
           supabase.from("profile_sports").select("sports(slug, label)").eq("profile_id", viewerAuthId),

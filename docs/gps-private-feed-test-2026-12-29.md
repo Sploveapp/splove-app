@@ -38,3 +38,15 @@
 - Validation Safari sur SPLove Test.
 - Anciens acces GPS encore presents ailleurs.
 - Production et build iOS 14 inchanges.
+
+## Validation profils croises - 14h33
+
+- Compte Linda2 dans SPLove Test.
+- Profil Linda3 retrouve apres un like.
+- Ouverture de la fiche validee dans Safari.
+- Deux photos et informations sportives visibles.
+- Mention Dans ton secteur, sans distance precise.
+- Requete de detail adaptee sans colonnes GPS precises.
+- Compilation TypeScript validee.
+- Navigation externe distincte encore a verifier.
+- Anciens acces serveur pas encore fermes.
