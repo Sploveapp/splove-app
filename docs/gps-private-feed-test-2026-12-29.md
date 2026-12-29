@@ -60,3 +60,10 @@
 - Origine individuelle des appels RPC non confirmee.
 - touch_profile_activity : HTTP 404 a examiner.
 - Production et build iOS 14 inchanges.
+
+## Lectures personnelles Move
+- Trois chemins de lecture raccordes au RPC prive.
+- Compilation TypeScript validee.
+- Ancien fonctionnement conserve hors mode test.
+- Validation fonctionnelle groupee a venir.
+- Aucun deploiement en production.

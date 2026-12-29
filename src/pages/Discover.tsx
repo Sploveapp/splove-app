@@ -152,6 +152,7 @@ import {
 import {
   mergeOptionalProfileFields,
   POST_LOGIN_BOOT_MAX_MS,
+  selectProfilesFirstMatch,
 } from "../lib/profileSelect";
 import { mergeDiscoverViewerOptionalFields } from "../lib/profileAdaptedOpenness";
 import { fetchProfileDistancesOptional } from "../lib/optionalSupabase";
@@ -1136,6 +1137,28 @@ const DISCOVER_PRIVATE_DETAIL_SELECT =
 
 const DISCOVER_VIEWER_ME_SELECT =
   "id, first_name, city, latitude, longitude, discovery_radius_km, travel_location_enabled, travel_latitude, travel_longitude, travel_city, travel_radius_km, birth_date, preferred_age_min, preferred_age_max, gender, looking_for, intent, profile_completed, onboarding_completed, onboarding_done, onboarding_sports_count, photo_status, portrait_url, fullbody_url, photo_3_url, photo_4_url, photo_5_url, main_photo_url, sport_match_preference";
+
+async function fetchDiscoverViewerProfile(viewerId: string) {
+  if (import.meta.env.MODE === "splove-gps-test") {
+    const result = await selectProfilesFirstMatch(
+      supabase,
+      viewerId,
+      [DISCOVER_VIEWER_ME_SELECT],
+      "Discover.privateViewerLocation",
+    );
+
+    return {
+      data: result.data,
+      error: result.lastError,
+    };
+  }
+
+  return supabase
+    .from("profiles")
+    .select(DISCOVER_VIEWER_ME_SELECT)
+    .eq("id", viewerId)
+    .maybeSingle();
+}
 
 const DISCOVER_CANDIDATE_HYDRATE_SELECT =
   "id, birth_date, gender, looking_for, intent, height_cm, sport_match_preference, onboarding_sports_count, onboarding_sports_with_level_count, profile_sports(sport_id, level, sports(id, slug, label))";
@@ -2613,7 +2636,7 @@ export default function Discover() {
         }
 
         const [meRes, meSportsRes, candRes] = await Promise.all([
-          supabase.from("profiles").select(DISCOVER_VIEWER_ME_SELECT).eq("id", viewerAuthId).maybeSingle(),
+          fetchDiscoverViewerProfile(viewerAuthId),
           supabase.from("profile_sports").select("sports(slug, label)").eq("profile_id", viewerAuthId),
           supabase.from("profiles").select(DISCOVER_PROFILES_DETAIL_SELECT).eq("id", requestedProfileId).maybeSingle(),
         ]);
@@ -3005,11 +3028,7 @@ export default function Discover() {
             async () =>
               authViewer
                 ? { data: authViewer, error: null }
-                : await supabase
-                    .from("profiles")
-                    .select(DISCOVER_VIEWER_ME_SELECT)
-                    .eq("id", viewerAuthId)
-                    .maybeSingle(),
+                : await fetchDiscoverViewerProfile(viewerAuthId),
             authViewer ? "from_auth_context_cache" : "profiles_select",
           );
           const sportsPromise = supabase
@@ -3045,11 +3064,7 @@ export default function Discover() {
             async () =>
               authViewer
                 ? { data: authViewer, error: null }
-                : await supabase
-                    .from("profiles")
-                    .select(DISCOVER_VIEWER_ME_SELECT)
-                    .eq("id", viewerAuthId)
-                    .maybeSingle(),
+                : await fetchDiscoverViewerProfile(viewerAuthId),
             authViewer ? "from_auth_context_cache" : "profiles_select",
           ),
           supabase.from("profile_sports").select("sport_id, sports(id, slug, label)").eq("profile_id", viewerAuthId),
