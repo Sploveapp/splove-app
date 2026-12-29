@@ -130,3 +130,11 @@
 - Inscription complete sur iPhone 17 Pro confirmee.
 - Acces a Move et distances approximatives confirmes.
 - Production non modifiee.
+
+## Validation migration 188 - 19h28
+
+- Migration executee sur SPLove Test.
+- Sports et niveaux restaures sur iPhone 17 Pro.
+- Skate niveau intermediaire affiche.
+- Ville et distance approximative conservees.
+- Production non modifiee.
