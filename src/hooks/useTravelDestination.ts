@@ -8,7 +8,10 @@ import {
   isValidTravelCoords,
   rememberedDestinationRadius,
 } from "../lib/travelDestinationDecision";
-import { setTravelLocation } from "../services/travelDestination.service";
+import {
+  setTravelLocation,
+  fetchViewerTravelFields,
+} from "../services/travelDestination.service";
 import { supabase } from "../lib/supabase";
 import {
   SPLOVE_ENTITLEMENT_CHANGED_EVENT,
@@ -62,13 +65,15 @@ export function useTravelDestination(userId: string | null | undefined) {
     try {
       const [accessRes, profileRes] = await Promise.all([
         resolveTravelDestinationAccess(userId),
-        supabase
-          .from("profiles")
-          .select(
-            "travel_location_enabled, travel_city, travel_latitude, travel_longitude, travel_radius_km",
-          )
-          .eq("id", userId)
-          .maybeSingle(),
+        import.meta.env.MODE === "splove-gps-test"
+          ? fetchViewerTravelFields(userId).then((data) => ({ data }))
+          : supabase
+              .from("profiles")
+              .select(
+                "travel_location_enabled, travel_city, travel_latitude, travel_longitude, travel_radius_km",
+              )
+              .eq("id", userId)
+              .maybeSingle(),
       ]);
       setAccess(accessRes);
 

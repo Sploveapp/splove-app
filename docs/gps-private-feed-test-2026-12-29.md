@@ -50,3 +50,13 @@
 - Compilation TypeScript validee.
 - Navigation externe distincte encore a verifier.
 - Anciens acces serveur pas encore fermes.
+
+## Raccordement GPS Destination - 14h51
+- Lectures Destination raccordees au RPC prive en mode test.
+- Compilation TypeScript validee.
+- RPC GPS prive et flux Move : HTTP 200.
+- Temps observes pour le RPC GPS : 69,8 a 347 ms.
+- Activation Destination non testee.
+- Origine individuelle des appels RPC non confirmee.
+- touch_profile_activity : HTTP 404 a examiner.
+- Production et build iOS 14 inchanges.

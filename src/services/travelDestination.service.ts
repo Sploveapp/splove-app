@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { selectProfilesFirstMatch } from "../lib/profileSelect";
 import { normalizeDiscoveryRadiusKm } from "../constants/discoverGeo";
 import { normalizeProfileCityForStorage } from "../lib/formatCityDisplay";
 import { buildTravelLocationRpcArgs } from "../lib/travelDestinationDecision";
@@ -13,6 +14,17 @@ const VIEWER_TRAVEL_SELECT =
 /** Lecture seule des colonnes Destination. N'écrit rien. */
 export async function fetchViewerTravelFields(userId: string): Promise<Record<string, unknown> | null> {
   if (!userId) return null;
+
+  if (import.meta.env.MODE === "splove-gps-test") {
+    const result = await selectProfilesFirstMatch(
+      supabase,
+      userId,
+      [VIEWER_TRAVEL_SELECT],
+      "Destination.privateLocation",
+    );
+    return result.lastError ? null : result.data;
+  }
+
   const { data, error } = await supabase
     .from("profiles")
     .select(VIEWER_TRAVEL_SELECT)
