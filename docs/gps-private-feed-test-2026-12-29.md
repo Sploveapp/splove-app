@@ -91,3 +91,14 @@
 - SQL archive dans docs, hors migrations automatiques.
 - Production et build iOS 14 preserves.
 - Permissions anonymes de production a traiter separement.
+
+## Validation nouvelle inscription
+
+- Blocage HTTP 403 corrige.
+- Ecriture finale via UPDATE cible en mode test.
+- Profil existant confirme en SQL.
+- Lecture directe du GPS toujours interdite.
+- Compilation TypeScript validee.
+- Nouvelle inscription validee dans Safari.
+- Production et build iOS 14 inchanges.
+- Cas du profil absent et iOS natif restent a valider.

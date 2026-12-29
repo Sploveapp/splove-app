@@ -2977,16 +2977,27 @@ export default function Onboarding() {
           payload: { ...payloadForUpsert, id: authUserId },
         });
 
-        const profilesRequest = await supabase
-          .from("profiles")
-          .upsert(
-            {
-              ...omitClientPhotoModerationFields(payloadForUpsert),
-              ...onboardingSubmitIncompleteFlags(),
-              id: authUserId,
-            },
-            { onConflict: "id" }
-          )
+        const writePayload: Record<string, unknown> = {
+          ...omitClientPhotoModerationFields(payloadForUpsert),
+          ...onboardingSubmitIncompleteFlags(),
+        };
+
+        delete writePayload.id;
+
+        const profileWrite =
+          import.meta.env.MODE === "splove-gps-test"
+            ? supabase
+                .from("profiles")
+                .update(writePayload)
+                .eq("id", authUserId)
+            : supabase
+                .from("profiles")
+                .upsert(
+                  { ...writePayload, id: authUserId },
+                  { onConflict: "id" }
+                );
+
+        const profilesRequest = await profileWrite
           .select(
             import.meta.env.MODE === "splove-gps-test"
               ? profileUpsertSelect
@@ -3036,7 +3047,11 @@ export default function Onboarding() {
           });
         }
 
-        if (attempt === 0 && profileError) {
+        if (
+          attempt === 0 &&
+          profileError &&
+          import.meta.env.MODE !== "splove-gps-test"
+        ) {
           const faultyColumn = extractFaultyColumnNameFromPostgrestMessage(profileError.message);
           console.error("[Onboarding submit] upsert/select failure details", {
             operation: "profiles upsert(...).select(...).maybeSingle()",
