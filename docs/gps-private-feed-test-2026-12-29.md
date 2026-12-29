@@ -77,3 +77,17 @@
 - Compilation finale validee.
 - Validation fonctionnelle inscription encore necessaire.
 - Production et build iOS 14 preserves.
+
+## Verrouillage serveur SPLove Test - 15h20
+
+- Simulation des permissions : 10 acces GPS refuses.
+- Verrouillage execute avec COMMIT.
+- Trois anciens RPC retires des acces authentifies.
+- RPC personnel et nouveau flux prive valides en SQL.
+- Connexion et chargement du profil valides dans Safari.
+- Linda3 voit Linda2 dans Move.
+- Distance affichee : A 5 km maximum.
+- Nouvelle inscription et iOS natif restent a valider.
+- SQL archive dans docs, hors migrations automatiques.
+- Production et build iOS 14 preserves.
+- Permissions anonymes de production a traiter separement.
